@@ -39,6 +39,7 @@ if(TFCPP_PIPELINES)
     tfcpp_test(test_stop)
     target_link_libraries(test_stop PRIVATE transformers-pipelines)
     add_test(NAME stop COMMAND test_stop)
+    set_target_properties(test_stop PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON) # as many apps do
 
     tfcpp_test(test_tflite)
     target_link_libraries(test_tflite PRIVATE transformers-pipelines)

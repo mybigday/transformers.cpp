@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
-#include <typeindex>
+#include <typeinfo>
 #include <vector>
 
 namespace transformers {
@@ -48,14 +48,14 @@ public:
     static Registry builtin();
 
     template <class T> void add(Implementation<T> implementation) {
-        entries_[typeid(T)].push_back(std::make_shared<Implementation<T>>(std::move(implementation)));
+        entries_[typeid(T).name()].push_back(std::make_shared<Implementation<T>>(std::move(implementation)));
     }
 
     /// The names of all implementations that match a model, the one that is used first. Built-in ones must
     /// not overlap: the order in which they are added is not defined.
     template <class T> std::vector<std::string> matching(const ModelContext & context) const {
         std::vector<std::string> names;
-        if (const auto it = entries_.find(typeid(T)); it != entries_.end()) {
+        if (const auto it = entries_.find(typeid(T).name()); it != entries_.end()) {
             for (auto entry = it->second.rbegin(); entry != it->second.rend(); ++entry) {
                 const auto & implementation = *static_cast<const Implementation<T> *>(entry->get());
                 if (implementation.matches(context)) names.push_back(implementation.name);
@@ -66,7 +66,7 @@ public:
 
     template <class T> std::unique_ptr<typename Implemented<T>::type> create(ModelContext & context) const {
         std::vector<std::string> names;
-        if (const auto it = entries_.find(typeid(T)); it != entries_.end()) {
+        if (const auto it = entries_.find(typeid(T).name()); it != entries_.end()) {
             for (auto entry = it->second.rbegin(); entry != it->second.rend(); ++entry) {
                 const auto & implementation = *static_cast<const Implementation<T> *>(entry->get());
                 if (implementation.matches(context)) return implementation.create(context);
@@ -93,10 +93,11 @@ public:
 private:
     [[noreturn]] static void no_match(const char * what, const ModelContext & context, const std::vector<std::string> & names);
 
-    std::map<std::type_index, std::vector<std::shared_ptr<void>>> entries_;
-    std::map<std::string, Factory<FeatureExtractor>>               feature_extractors_;
-    std::map<std::string, Factory<ImageProcessor>>                 image_processors_;
-    std::map<std::string, ProcessorFactory>                        processors_;
+    // By the name of the type: for Apple, one type is two when a program hides its symbols and this library does not.
+    std::map<std::string, std::vector<std::shared_ptr<void>>> entries_;
+    std::map<std::string, Factory<FeatureExtractor>>          feature_extractors_;
+    std::map<std::string, Factory<ImageProcessor>>            image_processors_;
+    std::map<std::string, ProcessorFactory>                   processors_;
 };
 
 /// The processor of a model, without a pipeline or a backend. Loads the tokenizer, if the model has

@@ -21,7 +21,7 @@
 namespace transformers {
 
 /// Thrown by a run that was stopped
-class Cancelled : public Error {
+class TFCPP_THROWN Cancelled : public Error {
 public:
     Cancelled() : Error("the run was stopped") {}
 };
