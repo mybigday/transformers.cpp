@@ -37,7 +37,7 @@ target_include_directories(tfcpp-web PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(tfcpp-web SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
 target_compile_options(tfcpp-web PRIVATE ${eh})
 target_link_options(tfcpp-web PRIVATE ${eh} ${async} -Oz
-    -sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createModule -sENVIRONMENT=web,worker,node
+    -sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createModule -sENVIRONMENT=web,worker
     -sALLOW_MEMORY_GROWTH -sFILESYSTEM=0 -sSTACK_SIZE=1MB
     -sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,stringToNewUTF8
     -sEXPORTED_FUNCTIONS=_malloc,_free)

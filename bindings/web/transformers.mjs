@@ -190,7 +190,8 @@ class PlainTensor {
 }
 
 const bytesOf = (data) => new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-const plainShape = (shape) => shape.map((d) => (typeof d === 'number' ? d : -1))
+// -1 for what is not fixed. ONNX Runtime Web gives 2^32 - 1 for that when the dimension has no name.
+const plainShape = (shape) => shape.map((d) => (typeof d === 'number' && d < 2 ** 32 - 1 ? d : -1))
 
 class Host {
   constructor({ ort, litert }) {
