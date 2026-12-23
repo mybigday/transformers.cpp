@@ -284,6 +284,62 @@ void test_text_to_audio() {
     CHECK(p->run("x", options).samples == std::vector<float>({ 2, 1, 0 }));
 }
 
+void test_codec() { // OuteTTS: the codec is another model or a graph of this one
+    Repo repo, other;
+    repo.file("config.json", { { "model_type", "qwen2" }, { "architectures", { "Qwen2ForCausalLM" } }, { "eos_token_id", 1 } });
+    const std::vector<std::string> list{ "<unk>", "<|im_end|>", "<|im_start|>", "<|text_start|>", "<|text_end|>", "<|audio_start|>", "<|code_start|>", "<|0|>", "<|1|>", "<|2|>" };
+    json                           tokenizer = words(list, "▁");
+    for (size_t i = 0; i < list.size(); ++i) tokenizer["added_tokens"].push_back({ { "id", i }, { "content", list[i] }, { "special", true } });
+    repo.file("tokenizer.json", tokenizer);
+    repo.file("tokenizer_config.json", json::object());
+    const Graph lm{ { info("input_ids", DType::i64, { -1, -1 }), info("past_key_values.0.key", DType::f32, { -1, 1, -1, 1 }) }, { info("logits", DType::f32, { -1, -1, 10 }), info("present.0.key", DType::f32, { -1, 1, -1, 1 }) }, [](const ValueMap & in) { // writes <|2|><|1|>
+        const Tensor  ids    = in.at("input_ids")->to_cpu();
+        const int64_t length = ids.shape()[1];
+        Tensor        logits(DType::f32, { 1, length, 10 });
+        std::fill_n(logits.as<float>(), logits.count(), -100.0f);
+        for (int64_t i = 0; i < length; ++i) {
+            const int64_t id = ids.as<int64_t>()[i];
+            logits.as<float>()[i * 10 + (id == 9 ? 8 : id == 8 ? 1 : 9)] = 100;
+        }
+        const int64_t all = in.at("past_key_values.0.key")->shape()[2] + length;
+        return ValueMap{ { "logits", make_value(logits) }, { "present.0.key", floats({ 1, 1, all, 1 }, std::vector<float>(static_cast<size_t>(all))) } };
+    } };
+    // Each codec adds a number of its own to the codes, which tells them apart.
+    const auto codec = [](float added) {
+        return Graph{ { info("codes", DType::i64, { 1, 1, -1 }) }, { info("waveform", DType::f32, { -1, -1 }) }, [added](const ValueMap & in) {
+            const Tensor       codes = in.at("codes")->to_cpu();
+            std::vector<float> wave(codes.count());
+            std::transform(codes.as<int64_t>(), codes.as<int64_t>() + codes.count(), wave.begin(), [added](int64_t code) { return static_cast<float>(code) + added; });
+            return ValueMap{ { "waveform", floats({ 1, static_cast<int64_t>(wave.size()) }, wave) } };
+        } };
+    };
+    using Wave       = std::vector<float>;
+    const auto speak = [&](const LoadOptions & options = {}) { return pipeline<TextToAudio>(open_model(repo.tmp.path), repo.backend, options)->run("a").samples; };
+    repo.graph("model", lm);
+    repo.graph("model_q4", lm);
+    CHECK_ERROR(speak(), "set 'codec' in LoadOptions::parts, or add its graph to this model as 'onnx/codec_decode.onnx'");
+
+    repo.graph("codec_decode_int8", codec(10));
+    CHECK(speak() == Wave({ 12, 11 }));
+    LoadOptions options;
+    options.dtype = "q4"; // which the codec does not have
+    CHECK(speak(options) == Wave({ 12, 11 }));
+    repo.graph("codec_decode", codec(20));
+    CHECK(speak(options) == Wave({ 22, 21 }));
+    repo.graph("codec_decode_q4", codec(30));
+    CHECK(speak(options) == Wave({ 32, 31 }) && speak() == Wave({ 22, 21 }));
+    options.graph_dtypes = { { "codec_decode", "int8" } };
+    CHECK(speak(options) == Wave({ 12, 11 }));
+    options.graph_dtypes = { { "codec_decode", "fp16" } }; // asked for by name, so it must be there
+    CHECK_ERROR(speak(options), "'onnx/codec_decode' is not available as fp16");
+
+    // The one that the caller gives comes first.
+    write(other.tmp.path / "onnx/model_uint8.onnx", "x");
+    repo.backend->graphs["model_uint8"] = codec(40);
+    options.parts["codec"]              = open_model(other.tmp.path);
+    CHECK(speak(options) == Wave({ 42, 41 }));
+}
+
 void test_chinese_with_english() { // Bert-VITS2
     Repo repo;
     repo.file("config.json", { { "model_type", "bert_vits2" } });
@@ -378,7 +434,8 @@ int main() {
         test_voice_activity();
         test_word_times();
         test_text_to_audio();
-    test_chinese_with_english();
+        test_codec();
+        test_chinese_with_english();
         test_decision();
     } catch (const std::exception & e) {
         std::fprintf(stderr, "error: %s\n", e.what());

@@ -201,12 +201,23 @@ ModelContext ModelContext::part(const std::string & name) const {
     options.session   = options_.session;
     options.dtype     = dtype_of(name);
     ModelContext out(it->second, backend_, options, registry_);
-    if (!options_.graph_dtypes.count(name)) {
-        const std::string & dtype = options.dtype;
-        const auto suffix = std::find_if(std::begin(kSuffixes), std::end(kSuffixes), [&](const auto & s) { return s.first == dtype; });
-        if (suffix == std::end(kSuffixes) || !it->second->contains((options.subfolder.empty() ? "" : options.subfolder + "/") + "model" + suffix->second + backend_->graph_extension())) out.options_.dtype.clear();
-    }
+    if (!options_.graph_dtypes.count(name) && !out.has_dtype("model", options.dtype)) out.options_.dtype.clear();
     return out;
+}
+
+std::shared_ptr<Model> ModelContext::part_or_graph(const std::string & name, const std::string & stem) {
+    if (const auto it = options_.parts.find(name); it != options_.parts.end() && it->second) return part(name).model({ { "model", "model" } });
+    const std::string base = options_.subfolder.empty() ? stem : options_.subfolder + "/" + stem;
+    if (!has_graph(stem)) throw Error("the model needs another one: set '" + name + "' in LoadOptions::parts, or add its graph to this model as '" + base + backend_->graph_extension() + "'");
+    ModelContext own(source_, backend_, options_, registry_);
+    if (!options_.graph_dtypes.count(stem) && !has_dtype(stem, options_.dtype)) own.options_.dtype.clear();
+    return own.model({ { "model", stem } });
+}
+
+bool ModelContext::has_dtype(const std::string & stem, const std::string & dtype) const {
+    if (other_names(stem).count(dtype)) return true;
+    const std::string base = (options_.subfolder.empty() ? "" : options_.subfolder + "/") + stem;
+    return std::any_of(std::begin(kSuffixes), std::end(kSuffixes), [&](const auto & s) { return s.first == dtype && source_->contains(base + s.second + backend_->graph_extension()); });
 }
 
 std::map<std::string, std::string> ModelContext::other_names(const std::string & stem) const {

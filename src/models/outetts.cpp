@@ -7,7 +7,8 @@
 #include <unordered_map>
 
 // OuteTTS: a language model that writes words together with their sound, as the codes of an audio codec. The codec is
-// another model, LoadOptions::parts["codec"]. The names of the versions are those of the prompts in the outetts library.
+// another model, LoadOptions::parts["codec"], or the graph "codec_decode" of this one. The names of the versions are those
+// of the prompts in the outetts library.
 //   v1: OuteTTS 0.2, English            codec: WavTokenizer
 //   v2: OuteTTS 0.3, in Latin letters   codec: WavTokenizer
 //   v3: OuteTTS 1.0, any language       codec: DAC, with two codebooks
@@ -287,7 +288,7 @@ std::string prompt_v3(const std::string & given, const nlohmann::json & speaker)
 
 class OuteTTS final : public TextToAudioModel {
 public:
-    explicit OuteTTS(ModelContext & context) : lm_(context.load<CausalLanguageModel>()), tokenizer_(context.tokenizer()), codec_(context.part("codec").model({ { "model", "model" } }, context.options().session)) {
+    explicit OuteTTS(ModelContext & context) : lm_(context.load<CausalLanguageModel>()), tokenizer_(context.tokenizer()), codec_(context.part_or_graph("codec", "codec_decode")) {
         version_ = version_of(context);
         begin_   = tokenizer_->special_token("bos_token").value_or("<|im_start|>") + "\n";
         const auto add = [&](const char * name, int64_t count, size_t book) {

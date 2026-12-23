@@ -62,6 +62,8 @@ o.phonemize = pinyin("cpp-pinyin/data/dialects/mandarin");     // Bert-VITS2, th
 o.phonemize = chinese_and_words(pinyin(dictionary), phonemis("en-us", data)); // the same, for Chinese with English words
 ```
 
+OuteTTS needs a codec, which makes sound of what the model writes: WavTokenizer for 0.2 and 0.3, DAC for 1.0. Give it as `LoadOptions::parts["codec"]`, or copy its `onnx/model.onnx` to `onnx/codec_decode.onnx` (`model_int8.onnx` to `codec_decode_int8.onnx`) in the directory of OuteTTS. Then one GTUF file has both. `graph_dtypes["codec_decode"]` chooses its dtype; without that it is `dtype`, or what there is when the codec does not have this one.
+
 A function of your own for Bert-VITS2 gets two kinds of text: Chinese characters, for which it returns the pinyin of each ("ni2 hao3"), and a word of another script, for which it returns IPA ("hɛlˈoʊ"). The model reads these words with the sounds of English.
 
 | | [Phonemis](https://github.com/software-mansion-labs/Phonemis) | [cpp-pinyin](https://github.com/wolfgitpr/cpp-pinyin) |

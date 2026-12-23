@@ -75,6 +75,10 @@ public:
     /// One of LoadOptions::parts, with the dtype of `name` in graph_dtypes, or else that of this model when it has that.
     ModelContext part(const std::string & name) const;
 
+    /// The graph of another model, by the name "model": that of part(name) when it was given, or else the graph `stem` of
+    /// this model, in any dtype when it does not have the general one. Codecs that make sound of codes are ("codec", "codec_decode").
+    std::shared_ptr<Model> part_or_graph(const std::string & name, const std::string & stem);
+
     /// The implementation of a kind of model (models.h) for this one, and whether there is one.
     template <class Kind> bool                  supports() const { return !registry_->matching<Kind>(*this).empty(); }
     template <class Kind> std::unique_ptr<Kind> load() { return registry_->create<Kind>(*this); }
@@ -82,6 +86,7 @@ public:
 private:
     std::string dtype_of(const std::string & stem) const;
     std::string find_graph(const std::string & stem) const;
+    bool        has_dtype(const std::string & stem, const std::string & dtype) const;
     std::map<std::string, std::string> other_names(const std::string & stem) const; ///< files of a graph by dtype, for .tflite
 
     ModelSourcePtr                                  source_;
