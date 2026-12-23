@@ -1,0 +1,54 @@
+# The React Native binding, in a new app that installs the npm package
+name: React Native
+on:
+  pull_request:
+    paths: ["bindings/c/**", "bindings/common/**", "bindings/react-native/**", "tests/react-native/**", "cmake/**", package.json, react-native.config.js, transformers-cpp.podspec, .github/workflows/react-native.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REACT_NATIVE: 0.85.2
+  ORT_POD: https://raw.githubusercontent.com/mybigday/bricks-onnxruntime-ios/v1.31.1/onnxruntime-c.podspec # CocoaPods has none from 1.31 on
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - &app
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          npx -y @react-native-community/cli@latest init TfcppTest --version "$REACT_NATIVE" --skip-git-init --install-pods false --pm npm
+          cd TfcppTest && npm install ../fugood-transformers.cpp-*.tgz && cp "$GITHUB_WORKSPACE/tests/react-native/App.tsx" .
+      - run: cd "$RUNNER_TEMP/TfcppTest/android" && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --console=plain
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: bindings/react-native/ios/build.sh > build.log 2>&1 || { grep -E "error|Error" -A3 build.log | head -80; tail -40 build.log; exit 1; }
+      - *app
+      - run: |
+          cd "$RUNNER_TEMP/TfcppTest/ios"
+          sed -i '' "s|^  config = use_native_modules!|&\n  pod 'onnxruntime-c', :podspec => '$ORT_POD'|" Podfile
+          pod install
+          xcodebuild -workspace TfcppTest.xcworkspace -scheme TfcppTest -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath build -quiet
+      - run: |
+          device=$(xcrun simctl list devices available -j | node -p "Object.entries(JSON.parse(fs.readFileSync(0)).devices).filter(([os]) => os.includes('iOS')).flatMap(([, d]) => d).find((d) => d.name.startsWith('iPhone')).udid")
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/TfcppTest/ios/build/Build/Products/Release-iphonesimulator/TfcppTest.app"
+          id=$(plutil -extract CFBundleIdentifier raw "$RUNNER_TEMP/TfcppTest/ios/build/Build/Products/Release-iphonesimulator/TfcppTest.app/Info.plist")
+          node tests/react-native/run.mjs xcrun simctl launch "$device" "$id"
