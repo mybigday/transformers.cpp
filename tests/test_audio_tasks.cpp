@@ -290,15 +290,14 @@ void test_chinese_with_english() { // Bert-VITS2
     repo.file("processor_config.json", { { "bert_tokenizers", { { "zh", "bert_zh" } } } });
     repo.file("tokenizer_config.json", { { "languages", { "zh" } }, { "add_blank", false } });
     repo.file("tokenizer.json", words({ "_" }, "▁"));
-    repo.file("zh_g2p.json", { { "hao", { "h", "ao" } } });
-    const std::vector<std::string> phonemes{ "_", "UNK", "SP", "h", "ao", ".", "hh", "ah", "l", "ow", "V", "iy", "d", "n", "t" };
+    const std::vector<std::string> phonemes{ "_", "UNK", "SP", "h", "ao", ".", "hh", "ah", "l", "ow", "V", "iy", "d", "n", "t", "zh", "ir", "z", "i0", "y", "van", "En", "E", "AA", "an" };
     json                           vocab;
     for (size_t i = 0; i < phonemes.size(); ++i) vocab[phonemes[i]] = i;
     repo.file("vocab.json", vocab);
     std::filesystem::create_directory(repo.tmp.path / "bert_zh");
     repo.file("bert_zh/tokenizer_config.json", { { "tokenizer_class", "BertTokenizer" } });
     repo.file("bert_zh/tokenizer.json", json::parse(R"({
-        "normalizer": { "type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true },
+        "normalizer": { "type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": false },
         "pre_tokenizer": { "type": "BertPreTokenizer" },
         "post_processor": { "type": "BertProcessing", "sep": ["[SEP]", 2], "cls": ["[CLS]", 1] },
         "model": { "type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100,
@@ -344,6 +343,12 @@ void test_chinese_with_english() { // Bert-VITS2
     CHECK(read("好m²", options) == "h ao n UNK" && got["word_to_phoneme"] == Ids({ 0, 2, 2, 0 })); // one token for BERT
     CHECK(read("好😀😀", options) == "h ao UNK UNK" && got["word_to_phoneme"] == Ids({ 0, 2, 2, 0 }));
     CHECK(read("👨\u200d👩❤\ufe0f", options) == "UNK UNK UNK");
+    for (const auto & [syllable, two] : std::map<std::string, std::string>{ { "zhi1", "zh ir" }, { "zi", "z i0" }, { "yuan2", "y van" }, { "yan", "y En" }, { "ye", "y E" }, { "an1", "AA an" } }) {
+        options.phonemize = [&, said = syllable](const std::string &) { return said; };
+        CHECK(read("好", options) == two);
+    }
+    options.phonemize = [](const std::string &) { return "hen3"; };
+    CHECK_ERROR(p->run("好", options), "does not know the pinyin 'hen'");
     options.phonemize = [](const std::string & text) { return text == "好" ? "hao3" : text; }; // as pinyin() does
     CHECK_ERROR(p->run("好Hello", options), "phonemes of 'Hello'");
 }
