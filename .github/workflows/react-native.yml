@@ -14,7 +14,7 @@ concurrency:
 
 env:
   REACT_NATIVE: 0.85.2
-  ORT_POD: https://raw.githubusercontent.com/mybigday/bricks-onnxruntime-ios/v1.31.1/onnxruntime-c.podspec # CocoaPods has none from 1.31 on
+  ORT_POD: ":git => 'https://github.com/mybigday/bricks-onnxruntime-ios.git', :tag => 'v1.31.1'" # CocoaPods has none from 1.31 on
 
 jobs:
   android:
@@ -43,7 +43,7 @@ jobs:
       - *app
       - run: |
           cd "$RUNNER_TEMP/TfcppTest/ios"
-          sed -i '' "s|^  config = use_native_modules!|&\n  pod 'onnxruntime-c', :podspec => '$ORT_POD'|" Podfile
+          sed -i '' "s|^  config = use_native_modules!|&\n  pod 'onnxruntime-c', $ORT_POD|" Podfile
           pod install
           xcodebuild -workspace TfcppTest.xcworkspace -scheme TfcppTest -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath build -quiet
       - run: |

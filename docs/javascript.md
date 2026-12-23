@@ -36,7 +36,7 @@ await stream.finish()
 
 In Node.js and Electron the package uses the library of [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node) 1.31 or later when it is installed. Both can be used in one process, as the library is loaded only once.
 
-An Android app gets ONNX Runtime from Maven. `transformersCpp.onnxruntime` in `gradle.properties` changes the package, or leaves it out with `none`. On iOS and tvOS it comes from the pod `onnxruntime-c` 1.31 or later. CocoaPods has only 1.30 so far, so the Podfile of the app has to name another source of it.
+An Android app gets ONNX Runtime from Maven. `transformersCpp.onnxruntime` in `gradle.properties` changes the package, or leaves it out with `none`. On iOS and tvOS it comes from the pod `onnxruntime-c` 1.31 or later. CocoaPods has only 1.30 so far, so the Podfile of the app has to name another source, such as `pod 'onnxruntime-c', :git => 'https://github.com/mybigday/bricks-onnxruntime-ios.git', :tag => 'v1.31.1'`.
 
 ## Building
 
