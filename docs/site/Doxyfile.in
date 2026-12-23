@@ -1,0 +1,37 @@
+PROJECT_NAME           = transformers.cpp
+PROJECT_BRIEF          = "Run transformers.js models natively and on the Web"
+OUTPUT_DIRECTORY       = "@CMAKE_CURRENT_BINARY_DIR@"
+QUIET                  = YES
+WARN_AS_ERROR          = FAIL_ON_WARNINGS
+WARN_IF_UNDOCUMENTED   = NO
+
+# Paths begin at the root of the repo.
+INPUT                  = README.md docs include/transformers
+FILE_PATTERNS          = *.md *.h
+USE_MDFILE_AS_MAINPAGE = README.md
+# Links to files that are not part of the website
+FILTER_PATTERNS        = "*.md=sed -E 's#\]\((\.\./)?((tests|bindings|third_party)/[^)]*|[A-Z_]+\.(md|txt))\)#](https://github.com/mybigday/transformers.cpp/blob/main/\2)#g'"
+STRIP_FROM_PATH        = "@ROOT@"
+STRIP_FROM_INC_PATH    = include
+
+EXTRACT_ALL            = YES
+JAVADOC_AUTOBRIEF      = YES
+BUILTIN_STL_SUPPORT    = YES
+SORT_MEMBER_DOCS       = NO
+SORT_BRIEF_DOCS        = NO
+MARKDOWN_ID_STYLE      = GITHUB
+TOC_INCLUDE_HEADINGS   = 3
+SHOW_USED_FILES        = NO
+ENABLE_PREPROCESSING   = YES
+EXCLUDE_SYMBOLS        = nlohmann std OrtApiBase
+
+GENERATE_LATEX         = NO
+GENERATE_HTML          = YES
+GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
+HTML_COLORSTYLE        = LIGHT
+HTML_EXTRA_STYLESHEET  = "@doxygen_awesome_SOURCE_DIR@/doxygen-awesome.css"
+LAYOUT_FILE            = "@CMAKE_CURRENT_BINARY_DIR@/layout.xml"
+HAVE_DOT               = NO
+CLASS_GRAPH            = TEXT

@@ -1,0 +1,71 @@
+# Runtimes
+
+A backend runs the graphs of a model. The library does not link a runtime: it loads the one that you choose at run time, or takes the one that the page has on the [Web](web.md).
+
+| | ONNX Runtime | LiteRT |
+|---|---|---|
+| Graphs | `.onnx` | `.tflite`, `.litertlm` |
+| Version | 1.31 or later | 2.5 or later |
+| Function | `make_ort_backend()` | `make_litert_backend()` |
+| Leave it out of the build | `-DTFCPP_BACKEND_ORT=OFF` | `-DTFCPP_BACKEND_LITERT=OFF` |
+
+The [table of tasks](../README.md#supported-tasks) says what was tested with which.
+
+## ONNX Runtime
+
+`make_ort_backend()` takes the path of the library, or an `OrtApiBase *` for a runtime that is linked statically. Without either, it looks for the library with the usual name.
+
+`LoadOptions::session.providers` has the execution providers in order of preference; the CPU always comes last. `LoadOptions::dtype` chooses the files, such as `"q4"`, and `LoadOptions::graph_dtypes` does so for single graphs.
+
+A graph can have quantized inputs and outputs. Their scales come from the `QuantizeLinear` and `DequantizeLinear` nodes next to them, so the configs need not repeat them. For a model compiled for the Qualcomm NPU, set the directory and the provider; this was not tested on such a device yet:
+
+```cpp
+options.subfolder         = "qualcomm-snapdragon-8gen3/onnx";
+options.session.providers = { { "QNN", { { "backend_path", "libQnnHtp.so" } } } };
+```
+
+## LiteRT
+
+It runs `.tflite` graphs, and text generation with `.litertlm` files, such as those of [litert-community](https://huggingface.co/litert-community). The library is in the Python package `ai-edge-litert`, and for Android in `com.google.ai.edge.litert:litert`.
+
+```cpp
+#include <transformers/litert.h>
+
+LoadOptions options;
+options.session.cache_length = 2048;
+auto generate = pipeline<TextGeneration>("gemma-4-E2B-it.litertlm", make_litert_backend("libLiteRt.so"), options);
+```
+
+### Repos with .tflite graphs
+
+A repo can have `.tflite` graphs in place of `.onnx` ones, next to the same `config.json`, `tokenizer.json` and `preprocessor_config.json`, as a directory or packed into a `.gtuf` file: `pipeline<ImageClassification>("vit-tflite/", make_litert_backend("libLiteRt.so"))`.
+
+- **Missing files**: most repos with `.tflite` graphs on the Hub have no `config.json`, and often no tokenizer either. Copy `config.json`, and `tokenizer.json` with `tokenizer_config.json` or `preprocessor_config.json`, from the model that the graph was made from (`base_model` in its README) into the same directory. They must fit the graph: some converters change the size of images, or put their normalization into the graph.
+- **Graphs**: `model.tflite`, or with a dtype such as `model_fp16.tflite`; if there is only one, its name does not matter. The weights must be in the file.
+- **Inputs and outputs** are found by their names, types and shapes, and by `architectures` in `config.json`, as converters often change the names. Images can have their channels last, and values can be quantized.
+- **Fixed lengths**: shorter texts are padded, and longer ones give an error where a task does not cut them. Language models without a cache run the whole text for each token.
+- **Not supported**: operators of TensorFlow ("select TF ops"), as LiteRT does not have them, and graphs with several signatures, except in `.litertlm` files.
+
+### .litertlm files
+
+- **`cache_length`** is how many tokens a chat can have (4096 by default). Newer files leave it open. On the CPU, the cache of models such as Qwen3 then begins with 512 tokens and grows up to this length. Where it cannot grow, as with Gemma 4 or on a GPU, all of it is used from the start, and a shorter one is faster. Older files have a fixed length, and the option changes nothing.
+- **Tested models**: Qwen3 0.6B and Gemma 4 E2B. Of Gemma 4, only text works, not images and audio. Tokenizers in a file can be those of Hugging Face, or SentencePiece models of the type BPE.
+- **GPU**: `options.session.providers = { { "GPU", {} } }`, with the accelerator next to the library. It was tested with OpenCL on one phone. The first load takes long, up to a minute for Gemma 4; to keep what it prepares for the next one, give the provider the options `serialization_dir`, `model_cache_key` (a name for the model), `serialize_program_cache` and `serialize_external_tensors` (`"true"`).
+- **NPU**: `options.session.providers = { { "NPU", {} } }`, with a file made for that chip and the library of LiteRT for it (`libLiteRtDispatch_*.so`) next to `libLiteRt.so`. **It has not been run on an NPU yet.** The files have another structure, which was checked on the CPU with `gemma-4-E2B-it_NPU_Uncompiled.litertlm`: the logits are the same as those of the graphs in the order in which LiteRT-LM runs them. The TPU of a Pixel needs a Tensor G3 or later, and an app has to name `libedgetpu_litert.so` in a `<uses-native-library>` of its manifest.
+- If nothing of a model can run on the chosen hardware, loading it fails, or for a file that is compiled for an NPU, the first run.
+- One sequence at a time: no batches and no beam search.
+- **Speed**: on the CPU it is close to LiteRT-LM, the runtime of Google for these files. On the GPU of a phone, LiteRT-LM is faster: 45 tokens per second instead of 26 with Qwen3 0.6B on a Pixel 7 Pro.
+
+## Graphs without a pipeline
+
+`transformers::transformers` alone runs graphs:
+
+```cpp
+#include <transformers/ort.h>
+using namespace transformers;
+
+auto source  = open_model("whisper-tiny.gtuf");  // or a repo directory
+auto backend = make_ort_backend();                // or a library path, or an OrtApiBase *
+auto session = backend->load(*source, "onnx/encoder_model.onnx");
+auto outputs = session->run({ { "input_features", make_value(tensor) } });
+```

@@ -1,0 +1,23 @@
+  <navindex>
+    <tab type="mainpage" visible="yes" title="Overview"/>
+    <tab type="usergroup" visible="yes" title="Guides">
+      <tab type="user" visible="yes" url="@ref docs/building.md" title="Building"/>
+      <tab type="user" visible="yes" url="@ref docs/text-generation.md" title="Text generation"/>
+      <tab type="user" visible="yes" url="@ref docs/multimodal.md" title="Images, audio and text"/>
+      <tab type="user" visible="yes" url="@ref docs/speech.md" title="Speech"/>
+      <tab type="user" visible="yes" url="@ref docs/runtimes.md" title="Runtimes"/>
+      <tab type="user" visible="yes" url="@ref docs/web.md" title="Web"/>
+      <tab type="user" visible="yes" url="@ref docs/serve.md" title="HTTP server"/>
+      <tab type="user" visible="yes" url="@ref docs/performance.md" title="Performance"/>
+      <tab type="user" visible="yes" url="@ref docs/benchmarks.md" title="Benchmarks"/>
+      <tab type="user" visible="yes" url="@ref docs/gtuf.md" title="The GTUF format"/>
+      <tab type="user" visible="yes" url="@ref docs/development.md" title="Development"/>
+    </tab>
+    <tab type="files" visible="yes" title="C++ API">
+      <tab type="filelist" visible="yes" title="Headers"/>
+      <tab type="classlist" visible="yes" title="Classes"/>
+      <tab type="namespacemembers" visible="yes" title="Functions and types"/>
+    </tab>
+    <tab type="user" visible="yes" url="js/index.html" title="JavaScript API"/>
+  </navindex>
+

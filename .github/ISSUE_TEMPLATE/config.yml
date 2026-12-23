@@ -1,0 +1,4 @@
+contact_links:
+  - name: Security problem
+    url: https://github.com/mybigday/transformers.cpp/security
+    about: Please report it in private.

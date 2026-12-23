@@ -1,0 +1,69 @@
+# Speech
+
+The library does not read audio files, and does not resample: an `Audio` has mono samples from -1 to 1.
+
+## Speech recognition
+
+```cpp
+auto transcribe = pipeline<AutomaticSpeechRecognition>("whisper-tiny_timestamped", make_ort_backend());
+
+AutomaticSpeechRecognition::Options o;
+o.timestamps = AutomaticSpeechRecognition::Timestamps::word;
+o.on_text    = [](size_t, const std::string & text) { std::cout << text << std::flush; return true; }; // false ends it
+auto out = transcribe->run(Audio{ samples, 16000 }, o); // mono, -1 to 1, at the sampling rate of the model
+```
+
+| Models | Timestamps | Long audio |
+|---|---|---|
+| Whisper, also with fixed shapes for an NPU | segments; words if the graph outputs its cross attentions | each window begins where the last segment ended, or overlapping chunks with `chunk_length_s` |
+| Moonshine | no | parts of 30 seconds |
+| Cohere Transcribe, and 2 | words, and sentences made of them, with 2 only | parts of up to 35 seconds, split where it is quiet |
+| Parakeet CTC, wav2vec2, wav2vec2-BERT, HuBERT, WavLM, UniSpeech, SenseVoice | words, and sentences made of them | overlapping windows |
+| Parakeet TDT | the same | overlapping windows, decoded as one |
+| streaming Zipformer transducer | the same | as it comes |
+
+There is no retry at a higher temperature. `LoadOptions::graph_dtypes` gives single graphs another dtype, for example `{ { "decoder_model_merged", "q4" } }`.
+
+## Voice activity detection
+
+`run()` finds the speech in a whole recording. For audio that is still coming, each `stream()` has its own memory of the model, and tells when speech begins and ends, with its audio:
+
+```cpp
+auto detect = pipeline<VoiceActivityDetection>("silero-vad", make_ort_backend());
+auto listen = detect->stream(16000, options); // many can run at the same time
+
+using Type = VoiceActivityDetection::Stream::Event::Type;
+for (auto & event : listen->push(pcm16, count)) { // parts of any length; finish() at the end
+    if (event.type == Type::start) speech.clear();
+    speech.insert(speech.end(), event.samples.begin(), event.samples.end());
+    if (event.type == Type::end) transcribe_later(speech);
+}
+```
+
+`set_options()` changes the thresholds while it runs, and `reset()` begins another audio.
+
+## Text to speech and music
+
+```cpp
+auto speak = pipeline<TextToAudio>("Supertonic-TTS-ONNX", make_ort_backend());
+
+TextToAudio::Options o;
+o.speaker_embeddings = voice; // the numbers of a voice file that comes with the model
+Audio audio = speak->run("Hello there.", o);
+```
+
+VITS and MMS, Kokoro and StyleTTS 2, Supertonic, SpeechT5, OuteTTS, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
+
+```cpp
+#include <transformers/phonemizer.h>
+
+o.phonemize = phonemis("en-us", "Phonemis/data/en-us");        // Kokoro
+o.phonemize = pinyin("cpp-pinyin/data/dialects/mandarin");     // Bert-VITS2, the only one that needs pinyin
+```
+
+| | [Phonemis](https://github.com/software-mansion-labs/Phonemis) | [cpp-pinyin](https://github.com/wolfgitpr/cpp-pinyin) |
+|---|---|---|
+| For | English, German, Spanish, French, Hindi, Italian, Polish, Portuguese and Chinese to phonemes | Chinese to pinyin |
+| License of the code | MIT | Apache-2.0 |
+| Data, which the application brings | 7 to 14 MB for each language; `tagger.json` for English is only for non-commercial use, and off | 0.4 MB, CC BY-SA 4.0 |
+| Leave it out | `-DTFCPP_PHONEMIS=OFF`; it needs C++20 | `-DTFCPP_PINYIN=OFF` |

@@ -1,0 +1,8 @@
+/build*/
+/models/
+/dist/
+/notes/
+node_modules/
+__pycache__/
+*.gtuf
+CLAUDE.local.md

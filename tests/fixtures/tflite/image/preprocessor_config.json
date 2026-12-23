@@ -1,0 +1,1 @@
+{"image_processor_type": "ViTImageProcessor", "do_resize": true, "size": {"height": 6, "width": 5}, "do_rescale": true, "rescale_factor": 0.00392156862745098, "do_normalize": false}

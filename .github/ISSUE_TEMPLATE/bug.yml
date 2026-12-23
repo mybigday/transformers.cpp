@@ -1,0 +1,36 @@
+name: Bug report
+description: Something crashes, is wrong, or is slower than it should be
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happens
+      description: Also the whole error message, and what you expected instead.
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: How to see it
+      description: The shortest code or command that shows it.
+      render: cpp
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Model and dtype
+      placeholder: onnx-community/Qwen3-0.6B-ONNX, q4
+  - type: input
+    attributes:
+      label: Runtime
+      description: With its version, and the execution providers if there are any.
+      placeholder: ONNX Runtime 1.31.1, CPU
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Platform
+      description: The system, the processor, and the compiler or browser.
+      placeholder: Ubuntu 24.04, x64, GCC 13
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Version
+      description: The commit of transformers.cpp.
+    validations: { required: true }

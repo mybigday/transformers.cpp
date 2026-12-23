@@ -1,0 +1,109 @@
+name: CI
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths-ignore: &no-code ["**.md", "docs/**", LICENSE, THIRD_PARTY_NOTICES.txt, ".github/ISSUE_TEMPLATE/**", .github/workflows/docs.yml] # see docs.yml
+  pull_request:
+    paths-ignore: *no-code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ORT: 1.31.1
+  LITERT: 2.5.0
+  # Objects of earlier runs are used again. The compiler is known by what it contains, as each run installs it anew.
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_COMPILERCHECK: content
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_NOHASHDIR: 1
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, pkg: linux-x64, ext: tgz, lib: lib/libonnxruntime.so, litert: libLiteRt.so }
+          - { os: macos-latest, pkg: osx-arm64, ext: tgz, lib: lib/libonnxruntime.dylib, litert: libLiteRt.dylib }
+          - { os: windows-latest, pkg: win-x64, ext: zip, lib: lib/onnxruntime.dll, litert: libLiteRt.dll }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSLO "https://github.com/microsoft/onnxruntime/releases/download/v$ORT/onnxruntime-${{ matrix.pkg }}-$ORT.${{ matrix.ext }}"
+          if [ "${{ matrix.ext }}" = zip ]; then 7z x -bso0 onnxruntime-*.zip; else tar xzf onnxruntime-*.tgz; fi
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          python -m pip download --no-deps --only-binary=:all: -d litert "ai-edge-litert==$LITERT"
+          python -m zipfile -e litert/*.whl litert
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with: { key: "native-${{ matrix.pkg }}", evict-old-files: job }
+      - if: runner.os != 'Windows'
+        run: cmake -B build -DTFCPP_WERROR=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4
+      - if: runner.os == 'Windows' # with Ninja, as Visual Studio projects cannot use ccache
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -B build -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DTFCPP_WERROR=ON -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build build --parallel 4 -- -k 0
+      - run: |
+          root=$PWD; if [ "$RUNNER_OS" = Windows ]; then root=$(cygpath -m "$PWD"); fi
+          export TFCPP_ORT_LIBRARY="$root/onnxruntime-${{ matrix.pkg }}-$ORT/${{ matrix.lib }}"
+          export TFCPP_LITERT_LIBRARY="$root/litert/ai_edge_litert/${{ matrix.litert }}"
+          test -f "$TFCPP_ORT_LIBRARY" && test -f "$TFCPP_LITERT_LIBRARY"
+          ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with: { key: "sanitizers", evict-old-files: job }
+      # Without optimization and with relocations as they are, the tests take three times the space, more than the disk has.
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG="-O1 -g1" -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g1" -DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,pack-relative-relocs -DCMAKE_C_FLAGS="-fsanitize=address,undefined" -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build --output-on-failure
+
+  android:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { abi: [arm64-v8a, armeabi-v7a] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with: { key: "android-${{ matrix.abi }}", evict-old-files: job }
+      - run: cmake -B build -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=24
+      - run: cmake --build build --parallel 4
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Always in the same directory, as ccache only knows objects again when the headers have the same paths. The libraries that
+      # Emscripten builds for itself are in it too.
+      - uses: actions/cache@v4
+        with: { path: ~/emsdk, key: emsdk-6.0.13 }
+      - run: |
+          test -d ~/emsdk || git clone --depth 1 --branch 6.0.13 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install 6.0.13 && ~/emsdk/emsdk activate 6.0.13
+          source ~/emsdk/emsdk_env.sh
+          echo "EMSDK=$EMSDK" >> "$GITHUB_ENV"
+          printf '%s\n' "$EMSDK" "$EMSDK/upstream/emscripten" >> "$GITHUB_PATH"
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with: { key: "web-6.0.13", evict-old-files: job }
+      - run: |
+          npm install --prefix ort --ignore-scripts "onnxruntime-web@$ORT" "@litertjs/core@2.6.0"
+          for async in jspi asyncify; do
+            emcmake cmake -B build-web-$async -DTFCPP_WEB_ASYNC=$async
+            cmake --build build-web-$async --parallel 4
+          done
+          cmake -B build -DTFCPP_BUILD_TESTS=OFF -DTFCPP_PIPELINES=OFF && cmake --build build --parallel 4
+          mkdir -p dist/fx dist/web && cp tests/fixtures/*.onnx* dist/fx/ && echo '{"model_type":"fixture"}' > dist/fx/config.json
+          build/tfcpp pack dist/fx dist/web/fixtures.gtuf
+          build/tfcpp pack tests/fixtures/tflite/text dist/web/text.gtuf
+          GTUF_DIR=dist/web node tests/web/run.mjs ort/node_modules/onnxruntime-web/dist build-web-jspi build-web-asyncify

@@ -1,0 +1,393 @@
+// Speech recognition with graphs that are functions here: no runtime or real model needed. They read what to say from
+// the audio itself, so an error of one frame anywhere shows in the text.
+#include "check.h"
+#include "fake_backend.h"
+#include "math/quantize.h"
+#include "nlohmann/json.hpp"
+#include "pipeline/speech/transcript.h"
+#include "pipeline/speech/join_parts.h"
+#include "transformers/models.h"
+#include "utils/json.h"
+#include "utils/string.h"
+#include "utils/tensor_conversion.h"
+
+#include <cmath>
+#include <fstream>
+#include <functional>
+#include <map>
+
+namespace fs = std::filesystem;
+using namespace transformers;
+using nlohmann::json;
+using Task = AutomaticSpeechRecognition;
+
+namespace {
+
+const auto backend = std::make_shared<FakeBackend>();
+
+// A model whose tokens are 0 for the blank, then a word or a part of one each.
+const std::vector<std::string> kPieces{ "<b>", "\u2581one", "\u2581two", "\u2581th", "ree", ".", "\u4eca", "\u5929" };
+
+std::shared_ptr<Pipeline<Task>> make(const fs::path & dir, const json & config, const json & features, const std::map<std::string, Graph> & graphs) {
+    json vocab;
+    for (size_t i = 0; i < kPieces.size(); ++i) vocab[kPieces[i]] = i;
+    write(dir / "tokenizer.json", json{ { "added_tokens", { { { "id", 0 }, { "content", "<b>" }, { "special", true } } } },
+                                        { "decoder", { { "type", "Metaspace" }, { "replacement", "\u2581" }, { "prepend_scheme", "always" } } },
+                                        { "model", { { "type", "WordLevel" }, { "unk_token", "<b>" }, { "vocab", vocab } } } }
+                                      .dump());
+    write(dir / "config.json", config.dump());
+    write(dir / "preprocessor_config.json", features.dump());
+    backend->graphs = graphs;
+    for (const auto & [name, graph] : graphs) write(dir / "onnx" / (name + ".onnx"), "");
+    return pipeline<Task>(dir, backend);
+}
+
+// 10 samples for each number, which the graphs read from the first of them.
+Audio audio_of(const std::vector<int> & numbers) {
+    Audio a;
+    a.sampling_rate = 100;
+    for (const int n : numbers) a.samples.insert(a.samples.end(), 10, static_cast<float>(n) / 100);
+    return a;
+}
+std::vector<int> numbers_in(const Value & samples) {
+    const Tensor     x = samples.to_cpu();
+    std::vector<int> out;
+    for (size_t i = 0; i < x.count(); i += 10) out.push_back(static_cast<int>(std::lround(x.as<float>()[i] * 100)));
+    return out;
+}
+
+const json kWaveform{ { "feature_extractor_type", "Wav2Vec2FeatureExtractor" }, { "sampling_rate", 100 }, { "do_normalize", false }, { "return_attention_mask", false } };
+
+// [rows, size], with a 1 for the number of each row
+Tensor one_hot(Shape shape, const std::vector<int> & numbers) {
+    Tensor     out(DType::f32, std::move(shape));
+    const auto size = static_cast<size_t>(out.shape().back());
+    for (size_t i = 0; i < numbers.size(); ++i) out.as<float>()[i * size + static_cast<size_t>(numbers[i])] = 1;
+    return out;
+}
+
+bool near(double a, double b) { return std::abs(a - b) < 1e-9; }
+
+void test_ctc(const fs::path & dir) {
+    size_t      runs = 0;
+    const Graph graph{ { info("input_values", DType::f32, { 1, -1 }) }, { info("logits", DType::f32, { 1, -1, 8 }) }, [&](const ValueMap & in) {
+        ++runs;
+        const auto numbers = numbers_in(*in.at("input_values"));
+        return ValueMap{ { "logits", make_value(one_hot({ 1, static_cast<int64_t>(numbers.size()), 8 }, numbers)) } };
+    } };
+    const auto    p = make(dir, { { "model_type", "wav2vec2" }, { "architectures", { "Wav2Vec2ForCTC" } }, { "pad_token_id", 0 }, { "conv_stride", { 5, 2 } } }, kWaveform, { { "model", graph } });
+    Task::Options o;
+    o.timestamps   = Task::Timestamps::word;
+    const auto out = p->run(audio_of({ 0, 1, 1, 0, 1, 3, 3, 4, 0, 5, 0, 2 }), o);
+    CHECK(out.text == "one one three. two" && out.finish == FinishReason::stop && out.chunks.size() == 4 && runs == 1);
+    CHECK(out.chunks[0].text == "one" && near(out.chunks[0].start, 0.1) && near(out.chunks[0].end, 0.3));
+    CHECK(out.chunks[2].text == " three." && near(out.chunks[2].start, 0.5) && near(out.chunks[2].end, 1.0));
+    o.timestamps        = Task::Timestamps::segment;
+    const auto segments = p->run(audio_of({ 0, 1, 1, 0, 1, 3, 3, 4, 0, 5, 0, 2 }), o).chunks;
+    CHECK(segments.size() == 2 && segments[0].text == "one one three." && segments[1].text == " two");
+
+    // Windows change nothing, wherever they meet, and the parts that the caller gets are the text.
+    std::mt19937     random(3);
+    std::vector<int> numbers;
+    for (int i = 0; i < 400; ++i) numbers.push_back(static_cast<int>(random() % 6));
+    const auto  audio  = audio_of(numbers);
+    o.timestamps       = Task::Timestamps::word;
+    const auto  whole  = p->run(audio, o); // 40 seconds, so there are already two windows
+    std::string shown;
+    o.on_text = [&](size_t, const std::string & t) { return shown += t, true; };
+    for (const double length : { 1.0, 1.7, 3.0, 29.0, 100.0 }) {
+        o.chunk_length_s = length;
+        shown.clear();
+        const auto split = p->run(audio, o);
+        CHECK(split.text == whole.text && shown == split.text && split.chunks.size() == whole.chunks.size());
+        for (size_t i = 0; i < whole.chunks.size(); ++i) CHECK(split.chunks[i].text == whole.chunks[i].text && near(split.chunks[i].start, whole.chunks[i].start) && near(split.chunks[i].end, whole.chunks[i].end));
+    }
+    o.chunk_length_s = 1;
+    o.on_text        = [](size_t, const std::string &) { return false; };
+    CHECK(p->run(audio, o).finish == FinishReason::cancelled);
+    o.on_text         = nullptr;
+    o.stride_length_s = 0.5;
+    CHECK_ERROR(p->run(audio, o), "more than twice");
+    o = {};
+    CHECK(p->run(Audio{ {}, 100 }, o).text.empty() && p->run(audio_of({ 0, 0, 0 }), o).text.empty());
+    o.language = "en";
+    CHECK_ERROR(p->run(audio, o), "no choice of languages");
+    o      = {};
+    o.task = "translate";
+    CHECK_ERROR(p->run(audio, o), "only transcribe");
+    CHECK_ERROR(p->run(Audio{ { 0, 0 }, 16000 }), "100");
+
+    Graph broken = graph;
+    broken.run   = [](const ValueMap &) {
+        Tensor t(DType::f32, { 1, 1, 8 });
+        for (int i = 0; i < 8; ++i) t.as<float>()[i] = std::nanf("");
+        return ValueMap{ { "logits", make_value(t) } };
+    };
+    CHECK_ERROR(make(dir, { { "model_type", "wav2vec2" }, { "architectures", { "Wav2Vec2ForCTC" } } }, kWaveform, { { "model", broken } })->run(audio_of({ 1 })), "NaN");
+}
+
+// The state is how many tokens the decoder has seen, and the last one. A frame says a token and a duration: 10 * d + id.
+void test_tdt(const fs::path & dir) {
+    size_t                       predictions = 0;
+    const Shape                  state{ 1, 1, 2 };
+    std::map<std::string, Graph> graphs;
+    graphs["encoder_model"] = { { info("input_values", DType::f32, { 1, -1 }) }, { info("last_hidden_state", DType::f32, { 1, -1, 1 }), info("encoder_lengths", DType::i64, { 1 }) }, [](const ValueMap & in) {
+        const auto numbers = numbers_in(*in.at("input_values"));
+        const auto count   = static_cast<int64_t>(numbers.size());
+        // One more than there are: only the length tells
+        return ValueMap{ { "last_hidden_state", make_value(Tensor::from<float>(DType::f32, { 1, count + 1, 1 }, [&] {
+                               std::vector<float> v;
+                               for (const int n : numbers) v.push_back(static_cast<float>(n));
+                               v.push_back(2);
+                               return v;
+                           }())) },
+                         { "encoder_lengths", make_value(Tensor::from<int64_t>(DType::i64, { 1 }, { count })) } };
+    } };
+    graphs["decoder_model"] = { { info("input_ids", DType::i64, { 1, 1 }), info("past_state.h", DType::f32, state), info("past_state.c", DType::f32, state) },
+                                { info("decoder_hidden_states", DType::f32, { 1, 1, 2 }), info("present_state.h", DType::f32, state), info("present_state.c", DType::f32, state) }, [&](const ValueMap & in) {
+        const Tensor h = in.at("past_state.h")->to_cpu(), c = in.at("past_state.c")->to_cpu(), ids = in.at("input_ids")->to_cpu();
+        CHECK(h.as<float>()[0] == c.as<float>()[0]);
+        ++predictions;
+        const auto next = Tensor::from<float>(DType::f32, state, { h.as<float>()[0] + (ids.as<int64_t>()[0] ? 1.0f : 0.0f), static_cast<float>(ids.as<int64_t>()[0]) });
+        return ValueMap{ { "decoder_hidden_states", make_value(next) }, { "present_state.h", make_value(next) }, { "present_state.c", make_value(next) } };
+    } };
+    graphs["joint_model"] = { { info("encoder_hidden_states", DType::f32, { 1, 1, 1 }), info("decoder_hidden_states", DType::f32, { 1, 1, 2 }) },
+                              { info("token_logits", DType::f32, { 1, 8 }), info("duration_logits", DType::f32, { 1, 4 }) }, [](const ValueMap & in) {
+        const int   frame = static_cast<int>(in.at("encoder_hidden_states")->to_cpu().as<float>()[0]);
+        const float last  = in.at("decoder_hidden_states")->to_cpu().as<float>()[1];
+        int         id = frame % 10, duration = frame / 10;
+        if (duration == 0 && id == 3 && last == 3) id = 4; // two tokens of one frame: the second one needs the first
+        else if (duration == 0 && id == 4 && last == 4) id = 0;
+        if (last == 4 && frame == 3) id = 0;
+        return ValueMap{ { "token_logits", make_value(one_hot({ 1, 8 }, { id })) }, { "duration_logits", make_value(one_hot({ 1, 4 }, { duration })) } };
+    } };
+    const json config{ { "model_type", "parakeet_tdt" }, { "blank_token_id", 0 }, { "durations", { 0, 1, 2, 3 } }, { "decoder_hidden_size", 2 }, { "num_decoder_layers", 1 }, { "max_symbols_per_step", 3 }, { "conv_stride", { 5, 2 } } };
+    const auto p = make(dir, config, kWaveform, graphs);
+    Task::Options o;
+    o.timestamps = Task::Timestamps::word;
+    // "three" in frame 1, a blank that skips 2 frames, "one" that skips 1 and "two" with a full stop
+    const auto out = p->run(audio_of({ 0, 3, 20, 12, 21, 12, 12, 15, 10 }), o);
+    CHECK(out.text == "three one two." && out.chunks.size() == 3 && predictions == 6);
+    CHECK(near(out.chunks[0].start, 0.1) && near(out.chunks[0].end, 0.2) && near(out.chunks[1].start, 0.4) && near(out.chunks[1].end, 0.6) && near(out.chunks[2].start, 0.6) && near(out.chunks[2].end, 0.8));
+    // A model that never goes on is stopped after max_symbols_per_step.
+    CHECK(p->run(audio_of({ 1, 12 })).text == "one one one two");
+
+    // A duration may reach into the next window.
+    std::mt19937     random(5);
+    std::vector<int> numbers;
+    for (int i = 0; i < 300; ++i) numbers.push_back(static_cast<int>(10 * (1 + random() % 3) + random() % 6));
+    const auto audio = audio_of(numbers);
+    const auto whole = p->run(audio, o);
+    for (const double length : { 1.0, 1.3, 7.0 }) {
+        o.chunk_length_s = length;
+        const auto split = p->run(audio, o);
+        CHECK(split.text == whole.text && split.chunks.size() == whole.chunks.size());
+        for (size_t i = 0; i < whole.chunks.size(); ++i) CHECK(near(split.chunks[i].start, whole.chunks[i].start) && near(split.chunks[i].end, whole.chunks[i].end));
+    }
+}
+
+// Each chunk of 4 rows gives 2 frames. The state counts the chunks, and every third frame says the token after the last.
+void test_zipformer(const fs::path & dir) {
+    std::map<std::string, Graph> graphs;
+    graphs["encoder_model"] = { { info("x", DType::f32, { 1, 6, 80 }), info("seen", DType::i64, { 1 }) }, { info("encoder_out", DType::f32, { 1, 2, 1 }), info("new_seen", DType::i64, { 1 }) }, [](const ValueMap & in) {
+        const auto seen = in.at("seen")->to_cpu().as<int64_t>()[0];
+        return ValueMap{ { "encoder_out", make_value(Tensor::from<float>(DType::f32, { 1, 2, 1 }, { static_cast<float>(2 * seen), static_cast<float>(2 * seen + 1) })) },
+                         { "new_seen", make_value(Tensor::from<int64_t>(DType::i64, { 1 }, { seen + 1 })) } };
+    } };
+    graphs["decoder_model"] = { { info("y", DType::i32, { 1, 2 }) }, { info("decoder_out", DType::f32, { 1, 2 }) }, [](const ValueMap & in) {
+        const Tensor y = in.at("y")->to_cpu();
+        return ValueMap{ { "decoder_out", make_value(Tensor::from<float>(DType::f32, { 1, 2 }, { static_cast<float>(y.as<int32_t>()[0]), static_cast<float>(y.as<int32_t>()[1]) })) } };
+    } };
+    graphs["joint_model"] = { { info("encoder_out", DType::f32, { 1, 1 }), info("decoder_out", DType::f32, { 1, 2 }) }, { info("logit", DType::f32, { 1, 8 }) }, [](const ValueMap & in) {
+        const int    frame = static_cast<int>(in.at("encoder_out")->to_cpu().as<float>()[0]);
+        const Tensor last  = in.at("decoder_out")->to_cpu();
+        CHECK(last.as<float>()[1] == 0 || last.as<float>()[0] == last.as<float>()[1] - 1);
+        return ValueMap{ { "logit", make_value(one_hot({ 1, 8 }, { frame % 3 == 1 && last.as<float>()[1] < 7 ? static_cast<int>(last.as<float>()[1]) + 1 : 0 })) } };
+    } };
+    const auto p = make(dir, { { "model_type", "zipformer_transducer" }, { "chunk_size", 4 }, { "chunk_padding", 2 }, { "subsampling_factor", 2 }, { "context_size", 2 }, { "blank_token_id", 0 }, { "encoder_states", { { "seen", { { "dtype", "int64" }, { "shape", { 1 } } } } } } },
+                        { { "feature_extractor_type", "ZipformerFeatureExtractor" }, { "sampling_rate", 16000 }, { "num_mel_bins", 80 } }, graphs);
+    Task::Options o;
+    o.timestamps   = Task::Timestamps::word;
+    const auto out = p->run(Audio{ std::vector<float>(16000), 16000 }, o); // frames of 20 ms
+    CHECK(out.text == "one two three.\u4eca\u5929" && out.chunks.size() == 5);
+    CHECK(near(out.chunks[1].start, 0.08) && near(out.chunks[2].start, 0.14) && near(out.chunks[2].end, 0.28) && out.chunks[4].text == "\u5929" && near(out.chunks[4].end, 0.40));
+    CHECK(p->run(Audio{ {}, 16000 }).text.empty());
+}
+
+// Whisper with fixed shapes and whole numbers, as for NPUs: 8 places, of which the newest token has the last one. The
+// decoder says number `position` of the script, if its cache and its mask are right. Only the graphs say all of this.
+void test_static_whisper(const fs::path & dir) {
+    constexpr int                N = 8, V = 40;
+    const Quantization           cross{ 0.5f, 128 }, self{ 1, 100 };
+    std::vector<int>             script;
+    size_t                       encoded = 0, steps = 0;
+    std::map<std::string, Graph> graphs;
+    graphs["encoder_model"] = { { info("input_features", DType::u16, { 1, 80, 4 }, Quantization{ 0.001f, 30000 }) }, { info("k_cache_cross_0", DType::u8, { 1 }, cross), info("v_cache_cross_0", DType::u8, { 1 }, cross) }, [&](const ValueMap &) {
+        ++encoded;
+        const auto x = make_value(Tensor::from<uint8_t>(DType::u8, { 1 }, { 7 }));
+        return ValueMap{ { "k_cache_cross_0", x }, { "v_cache_cross_0", x } };
+    } };
+    const Shape keys{ 1, 1, 1, N - 1 }, values{ 1, 1, N - 1, 1 };
+    graphs["decoder_model_merged"] = { { info("input_ids", DType::i32, { 1, 1 }), info("position_ids", DType::i32, { 1 }), info("attention_mask", DType::u16, { 1, 1, 1, N }, Quantization{ 100.0f / 65535, 65535 }),
+                                         info("k_cache_cross_0", DType::u8, { 1 }, cross), info("v_cache_cross_0", DType::u8, { 1 }, cross), info("k_cache_self_0_in", DType::u8, keys, self), info("v_cache_self_0_in", DType::u8, values, self) },
+                                       { info("logits", DType::u16, { 1, V, 1, 1 }, Quantization{ 0.01f, 1000 }), info("k_cache_self_0_out", DType::u8, keys, self), info("v_cache_self_0_out", DType::u8, values, self) }, [&](const ValueMap & in) {
+        ++steps;
+        const int    at = in.at("position_ids")->to_cpu().as<int32_t>()[0], id = in.at("input_ids")->to_cpu().as<int32_t>()[0];
+        const Tensor mask = in.at("attention_mask")->to_cpu(), k = in.at("k_cache_self_0_in")->to_cpu(), v = in.at("v_cache_self_0_in")->to_cpu();
+        Tensor       out_k(DType::u8, k.shape()), out_v(DType::u8, v.shape()), logits(DType::u16, { 1, V, 1, 1 });
+        CHECK(in.at("k_cache_cross_0")->to_cpu().as<uint8_t>()[0] == 7 && at < N);
+        for (int i = 0; i < N; ++i) CHECK(mask.as<uint16_t>()[i] == (i >= N - 1 - at ? 65535 : 0));
+        for (int i = 0; i < N - 1; ++i) {
+            const int token = i - (N - 1 - at); // which token of the script is in this place
+            CHECK(k.as<uint8_t>()[i] == (token >= 0 ? script[static_cast<size_t>(token)] + 100 : 100) && v.as<uint8_t>()[i] == k.as<uint8_t>()[i]);
+            out_k.as<uint8_t>()[i] = out_v.as<uint8_t>()[i] = static_cast<uint8_t>(i + 1 < N - 1 ? k.as<uint8_t>()[i + 1] : id + 100);
+        }
+        CHECK(id == script[static_cast<size_t>(at)]);
+        for (int i = 0; i < V; ++i) logits.as<uint16_t>()[i] = 900;
+        logits.as<uint16_t>()[script[static_cast<size_t>(at) + 1]] = 5000;
+        return ValueMap{ { "logits", make_value(logits) }, { "k_cache_self_0_out", make_value(out_k) }, { "v_cache_self_0_out", make_value(out_v) } };
+    } };
+
+    // The tokens: text, special ones, and timestamps from 30 on
+    json vocab, added = json::array();
+    const std::vector<std::string> words{ "\u0120one", "\u0120two", "\u0120three", "." }, special{ "<|endoftext|>", "<|startoftranscript|>", "<|en|>", "<|de|>", "<|translate|>", "<|transcribe|>", "<|notimestamps|>" };
+    for (size_t i = 0; i < words.size(); ++i) vocab[words[i]] = i;
+    const auto add = [&](size_t id, const std::string & text, bool is_special) { added.push_back({ { "id", id }, { "content", text }, { "special", is_special } }); };
+    for (size_t i = 0; i < special.size(); ++i) add(23 + i, special[i], true);
+    for (int i = 0; i < 10; ++i) add(30 + static_cast<size_t>(i), "<|0.0" + std::to_string(i) + "|>", false);
+    write(dir / "tokenizer.json", json{ { "added_tokens", added }, { "pre_tokenizer", { { "type", "ByteLevel" }, { "add_prefix_space", false } } }, { "decoder", { { "type", "ByteLevel" } } }, { "model", { { "type", "BPE" }, { "vocab", vocab }, { "merges", json::array() } } } }.dump());
+    write(dir / "generation_config.json", json{ { "decoder_start_token_id", 24 }, { "eos_token_id", 23 }, { "no_timestamps_token_id", 29 }, { "is_multilingual", true }, { "lang_to_id", { { "<|en|>", 25 }, { "<|de|>", 26 } } }, { "task_to_id", { { "translate", 27 }, { "transcribe", 28 } } }, { "max_length", 448 } }.dump());
+    write(dir / "preprocessor_config.json", json{ { "feature_extractor_type", "WhisperFeatureExtractor" }, { "feature_size", 80 }, { "hop_length", 160 }, { "n_fft", 400 }, { "n_samples", 640 }, { "nb_max_frames", 4 }, { "sampling_rate", 16000 } }.dump());
+    write(dir / "config.json", json{ { "model_type", "whisper_static" }, { "max_source_positions", 2 } }.dump());
+    for (const char * f : { "encoder_model", "decoder_model_merged" }) write(dir / "onnx" / (std::string(f) + ".onnx"), "");
+    backend->graphs = graphs;
+    const auto  p = pipeline<Task>(dir, backend);
+    const Audio audio{ std::vector<float>(640, 0.1f), 16000 };
+
+    // The language is what follows the first token, and the token is not run again.
+    script         = { 24, 26, 28, 29, 0, 1, 3, 23 };
+    auto       out = p->run(audio);
+    CHECK(out.text == "one two." && out.language == "de" && out.finish == FinishReason::stop && encoded == 1 && steps == 7);
+    Task::Options o;
+    o.language = "English";
+    o.task     = "translate";
+    script     = { 24, 25, 27, 29, 2, 2, 2, 2, 2, 2 }; // more than there is room for
+    out        = p->run(audio, o);
+    CHECK(out.text == "three three three three" && out.language == "en" && out.finish == FinishReason::length);
+    o.timestamps = Task::Timestamps::segment;
+    script       = { 24, 25, 27, 30, 0, 31, 23 };
+    out          = p->run(audio, o);
+    CHECK(out.text == "one" && out.chunks.size() == 1 && near(out.chunks[0].start, 0) && near(out.chunks[0].end, 0.02));
+    o.timestamps = Task::Timestamps::word;
+    CHECK_ERROR(p->run(audio, o), "alignment_heads");
+    o.timestamps = Task::Timestamps::none;
+
+    // A cache that means something else as an input than as an output cannot be fed back.
+    backend->graphs["decoder_model_merged"].outputs[1].quantization = cross;
+    CHECK_ERROR(pipeline<Task>(dir, backend), "'k_cache_self_0_in' has another scale");
+    o.language = "fr";
+    CHECK_ERROR(p->run(audio, o), "does not know the language 'fr'");
+}
+
+void test_utils() {
+    CHECK(starts_with("past.0", "past") && starts_with("a", "") && !starts_with("pa", "past"));
+    CHECK(ends_with("x_in", "_in") && !ends_with("in", "_in"));
+    std::string s = "model_q4";
+    CHECK(remove_suffix(s, "_q4") && s == "model" && !remove_suffix(s, "_q4") && s == "model");
+    CHECK(trim(" \ta b\r\n") == "a b" && trim_left(" a ") == "a " && trim("").empty() && trim(" \n ").empty());
+    CHECK(replace_text("aXbX", "X", "XX") == "aXXbXX" && replace_text("a", "", "b") == "a");
+    CHECK(tag_name("<|en|>") == "en" && !tag_name("<||>") && !tag_name("<|en") && !tag_name("en"));
+    std::string list;
+    for (const char * item : { "a", "b" }) add_to_list(list, item);
+    CHECK(list == "a, b");
+
+    const json config = { { "text", "x" }, { "null", nullptr }, { "number", 3 }, { "real", 1.5 }, { "yes", true }, { "object", { { "a", 1 } } } };
+    CHECK(string_or(config, "text") == "x" && string_or(config, "null", "y") == "y" && string_or(config, "number").empty() && string_or(nullptr, "text").empty());
+    CHECK(find_integer(config, { "absent", "null", "real", "number" }) == 3 && !find_integer(config, { "real" }));
+    CHECK(bool_or(config, "yes", false) && bool_or(config, "null", true) && !bool_or(config, "number", false));
+    CHECK(find_object(config, "object")->at("a") == 1 && !find_object(config, "text") && !find_object(config, "absent"));
+
+    Tensor part;
+    {
+        const Tensor all = Tensor::from<uint16_t>(DType::u16, { 2, 3 }, { 1, 2, 3, 4, 5, 6 });
+        part             = view(all, { 1, 3 }, 3);
+        CHECK(part.data() == all.as<uint16_t>() + 3);
+    }
+    CHECK(part.shape() == (Shape{ 1, 3 }) && part.as<uint16_t>()[0] == 4 && part.as<uint16_t>()[2] == 6); // outlives `all`
+}
+
+// All architectures that have an implementation have only one.
+void test_matching(const fs::path & dir) {
+    const auto matches = [&](const char * type, const char * architecture, const std::vector<const char *> & graphs) {
+        const fs::path model = dir / (std::string(type) + architecture);
+        write(model / "config.json", json{ { "model_type", type }, { "architectures", { architecture } } }.dump());
+        for (const char * g : graphs) write(model / "onnx" / (std::string(g) + ".onnx"), "");
+        const auto         registry = std::make_shared<const Registry>(Registry::builtin());
+        const ModelContext context(open_model(model), backend, {}, registry);
+        // One model for the task, and one pipeline for the model
+        CHECK(registry->matching<Task>(context).size() == registry->matching<AlignedSpeechModel>(context).size() + registry->matching<SpeechSeq2SeqModel>(context).size());
+        return registry->matching<Task>(context).size();
+    };
+    CHECK(matches("whisper", "WhisperForConditionalGeneration", { "encoder_model", "decoder_model_merged" }) == 1);
+    CHECK(matches("whisper_static", "WhisperForConditionalGeneration", { "encoder_model", "decoder_model_merged" }) == 1);
+    CHECK(matches("moonshine", "MoonshineForConditionalGeneration", { "encoder_model", "decoder_model_merged" }) == 1);
+    CHECK(matches("parakeet_ctc", "ParakeetForCTC", { "model" }) == 1);
+    CHECK(matches("parakeet_tdt", "ParakeetForTDT", { "encoder_model", "decoder_model", "joint_model" }) == 1);
+    CHECK(matches("zipformer_transducer", "ZipformerForTransducer", { "encoder_model", "decoder_model", "joint_model" }) == 1);
+    CHECK(matches("sensevoice", "SenseVoiceModel", { "model" }) == 1);
+    CHECK(matches("wav2vec2", "Wav2Vec2ForCTC", { "model" }) == 1);
+    CHECK(matches("wavlm", "WavLMForCTC", { "model" }) == 1);
+    CHECK(matches("wav2vec2", "Wav2Vec2ForSequenceClassification", { "model" }) == 0);
+    CHECK(matches("bert", "BertModel", { "model" }) == 0);
+}
+
+template <typename T> void test_quantize() {
+    std::vector<float> x;
+    for (int i = -4000; i <= 4000; ++i) x.push_back(static_cast<float>(i) * 0.037f);
+    for (const float odd : { 1e9f, -1e9f, INFINITY, -INFINITY }) x.push_back(odd);
+    std::vector<T>     q(x.size());
+    std::vector<float> back(x.size());
+    using Limits = std::numeric_limits<T>;
+    for (const Quantization how : { Quantization{ 0.5f, 3 }, Quantization{ 100.0f / 65535, static_cast<float>(Limits::max()) }, Quantization{ 0.01f, static_cast<float>(Limits::min()) } }) {
+        math::quantize(x.data(), x.size(), how.scale, how.zero_point, q.data());
+        math::dequantize(q.data(), q.size(), how.scale, how.zero_point, back.data());
+        for (size_t i = 0; i < x.size(); ++i) {
+            const double exact = std::clamp(static_cast<double>(x[i]) / how.scale + how.zero_point, static_cast<double>(Limits::min()), static_cast<double>(Limits::max()));
+            CHECK(std::abs(q[i] - exact) <= 0.51 && back[i] == (static_cast<float>(q[i]) - how.zero_point) * how.scale);
+        }
+    }
+}
+
+void test_half() {
+    // Every half and the points between two of them
+    const auto value = [](uint32_t h) { return h < 0x400 ? std::ldexp(static_cast<double>(h), -24) : std::ldexp(static_cast<double>(1024 + (h & 1023)), static_cast<int>(h >> 10) - 25); };
+    for (uint32_t h = 0; h < 0x7bff; ++h) {
+        const double low = value(h), high = value(h + 1), middle = (low + high) / 2;
+        const float  x[] = { static_cast<float>(low), -static_cast<float>(low), static_cast<float>(middle), std::nextafter(static_cast<float>(middle), 0.0f), std::nextafter(static_cast<float>(middle), 1e9f) };
+        uint16_t     out[5];
+        math::float_to_half(x, 5, out);
+        CHECK(out[0] == h && out[1] == (h | 0x8000) && out[2] == h + (h & 1) && out[3] == h && out[4] == h + 1);
+    }
+    const float x[] = { 65504, 65519, 65520, INFINITY, -INFINITY, 1e-9f };
+    uint16_t    out[6];
+    math::float_to_half(x, 6, out);
+    CHECK(out[0] == 0x7bff && out[1] == 0x7bff && out[2] == 0x7c00 && out[3] == 0x7c00 && out[4] == 0xfc00 && out[5] == 0);
+}
+
+} // namespace
+
+int main() {
+    test_utils();
+    TempDir tmp;
+    test_ctc(tmp.path / "ctc");
+    test_tdt(tmp.path / "tdt");
+    test_zipformer(tmp.path / "zipformer");
+    test_static_whisper(tmp.path / "whisper");
+    test_matching(tmp.path / "matching");
+    test_quantize<uint8_t>();
+    test_quantize<int8_t>();
+    test_quantize<uint16_t>();
+    test_quantize<int16_t>();
+    test_half();
+    std::puts("ok");
+}

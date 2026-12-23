@@ -1,0 +1,29 @@
+name: Model does not work
+description: A model cannot be loaded, or gives other results than transformers
+labels: [model]
+body:
+  - type: input
+    attributes:
+      label: Model
+      description: A link to the repo on the Hugging Face Hub.
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Task and dtype
+      placeholder: image-text-to-text, q4
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Runtime
+      placeholder: ONNX Runtime 1.31.1, CPU
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: What happens
+      description: The error message, or the result next to that of transformers or transformers.js for the same input.
+    validations: { required: true }
+  - type: checkboxes
+    attributes:
+      label: Elsewhere
+      options:
+        - label: It works with transformers.js, or with the runtime alone.

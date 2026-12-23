@@ -1,0 +1,12 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "transformers.cpp for the Web",
+  "entryPoints": ["../../bindings/web/transformers.mjs"],
+  "tsconfig": "tsconfig.json",
+  "readme": "none",
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "disableSources": true,
+  "treatWarningsAsErrors": true,
+  "navigationLinks": { "C++ API and guides": "../index.html" }
+}

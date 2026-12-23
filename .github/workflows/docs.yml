@@ -1,0 +1,42 @@
+# The website of docs/, published on GitHub Pages from main
+name: Docs
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths: &sources [README.md, "docs/**", "include/**", bindings/web/transformers.mjs, .github/workflows/docs.yml]
+  pull_request:
+    paths: *sources
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env: { DOXYGEN: 1.18.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSLO "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN//./_}/doxygen-$DOXYGEN.linux.bin.tar.gz"
+          echo "14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90  doxygen-$DOXYGEN.linux.bin.tar.gz" | sha256sum -c
+          tar xzf doxygen-*.tar.gz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/doxygen-$DOXYGEN/bin" >> "$GITHUB_PATH"
+      - run: cmake -S docs -B build-docs && cmake --build build-docs
+      - if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with: { name: docs, path: build-docs/html }
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with: { path: build-docs/html }
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    concurrency: { group: pages, cancel-in-progress: false }
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

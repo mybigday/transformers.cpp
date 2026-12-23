@@ -1,0 +1,1 @@
+{"model_type": "bert", "architectures": ["BertForSequenceClassification"], "pad_token_id": 7, "id2label": {"0": "bad", "1": "fair", "2": "good"}}
