@@ -16,7 +16,24 @@ using unicode::Text;
 const char * const kDigits[] = { "零", "一", "二", "三", "四", "五", "六", "七", "八", "九" };
 
 bool is_digit(char32_t c) { return c >= '0' && c <= '9'; }
-bool is_han(char32_t c) { return (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0x20000 && c <= 0x323af) || c == 0x3007; }
+
+// A letter of a word in another script. Those of numbers are Chinese by now.
+bool is_letter(char32_t c) { return unicode::is_word(c) && !unicode::is_han(c); }
+
+// Marks and joiners of emoji are of \w too, but begin no word.
+bool begins_word(char32_t c) { return is_letter(c) && !unicode::is_mark(c) && c != 0x200c && c != 0x200d; }
+
+// English sounds: IPA, also with the letters that Phonemis has for two sounds, and the ARPAbet names of the vocabulary.
+// The longest come first.
+const std::pair<const char32_t *, const char *> kSounds[] = {
+    { U"tʃ", "ch" }, { U"dʒ", "jh" }, { U"eɪ", "ey" }, { U"aɪ", "ay" }, { U"aʊ", "aw" }, { U"ɔɪ", "oy" }, { U"oʊ", "ow" }, { U"əʊ", "ow" }, { U"ɜɹ", "er" }, { U"əɹ", "er" },
+    { U"ʧ", "ch" }, { U"ʤ", "jh" }, { U"A", "ey" }, { U"I", "ay" }, { U"W", "aw" }, { U"Y", "oy" }, { U"O", "ow" }, { U"Q", "ow" }, { U"ɝ", "er" }, { U"ɚ", "er" }, { U"ɜ", "er" },
+    { U"ɑ", "aa" }, { U"a", "aa" }, { U"ɒ", "aa" }, { U"æ", "ae" }, { U"ə", "ah" }, { U"ᵊ", "ah" }, { U"ʌ", "ah" }, { U"ɐ", "ah" }, { U"ɔ", "ao" }, { U"o", "ow" }, { U"ɛ", "eh" }, { U"e", "eh" },
+    { U"ɪ", "ih" }, { U"ᵻ", "ih" }, { U"i", "iy" }, { U"ʊ", "uh" }, { U"u", "uw" },
+    { U"b", "b" }, { U"d", "d" }, { U"ð", "dh" }, { U"f", "f" }, { U"g", "g" }, { U"ɡ", "g" }, { U"h", "hh" }, { U"j", "y" }, { U"k", "k" }, { U"l", "l" }, { U"ɫ", "l" }, { U"m", "m" }, { U"n", "n" },
+    { U"ŋ", "ng" }, { U"p", "p" }, { U"r", "r" }, { U"ɹ", "r" }, { U"s", "s" }, { U"ʃ", "sh" }, { U"t", "t" }, { U"ɾ", "t" }, { U"T", "t" }, { U"θ", "th" }, { U"v", "V" }, // "v" is a Chinese vowel
+    { U"w", "w" }, { U"z", "z" }, { U"ʒ", "zh" },
+};
 
 std::string one_by_one(const Text & digits) {
     std::string out;
@@ -56,7 +73,7 @@ std::string normalize(const std::string & given) {
     static const std::map<char32_t, char32_t> kMarks{
         { U'，', ',' }, { U'、', ',' }, { U'；', ',' }, { U'：', ',' }, { U'。', '.' }, { U'？', '?' }, { U'！', '!' }, { U'（', ',' }, { U'）', ',' },
         { U'「', ',' }, { U'」', ',' }, { U'《', ',' }, { U'》', ',' }, { U'－', '-' }, { U'～', U'…' },
-        { U'嗯', U'恩' }, { U'呣', U'母' }, // the model knows no syllables without a vowel
+        { U'’', '\'' }, { U'嗯', U'恩' }, { U'呣', U'母' }, // the model knows no syllables without a vowel
     };
     Text text;
     for (char32_t c : unicode::decode(given)) {
@@ -109,7 +126,8 @@ std::string normalize(const std::string & given) {
     return out;
 }
 
-// A text encoder that also gets what a BERT says about the characters, all in one graph. It reads Chinese.
+// A text encoder that also gets what a BERT says about the characters, all in one graph. It reads Chinese, and
+// words of other scripts between it with the sounds of English.
 class BertVits2 final : public TextToAudioModel {
 public:
     explicit BertVits2(ModelContext & context) : graph_(context), sampling_rate_(context.config().value("sampling_rate", 44100)) {
@@ -145,10 +163,10 @@ public:
         for (size_t i = 0; i < characters.size();) {
             const char32_t c      = characters[i];
             const size_t   before = ids.size();
-            if (is_han(c)) {
+            if (unicode::is_han(c)) {
                 std::string run;
                 size_t      end = i;
-                while (end < characters.size() && is_han(characters[end])) unicode::append(run, characters[end++]);
+                while (end < characters.size() && unicode::is_han(characters[end])) unicode::append(run, characters[end++]);
                 if (!options.phonemize) throw Error("Bert-VITS2 needs the pinyin of the text: set phonemize");
                 const auto syllables = split(options.phonemize(run));
                 if (syllables.size() != end - i) throw Error("phonemize must return the pinyin of each character, separated by spaces: " + std::to_string(end - i) + " for '" + run + "', not " + std::to_string(syllables.size()));
@@ -156,10 +174,13 @@ public:
                 i = end;
                 continue;
             }
+            if (begins_word(c) || (c != ' ' && !unicode::is_bert_punctuation(c))) {
+                i = add_words(characters, i, options, add, counts);
+                continue;
+            }
             std::string symbol;
             unicode::append(symbol, c);
             if (c == ' ') add(space_, 0);
-            else if (unicode::is_word(c)) throw Error("Bert-VITS2 reads only Chinese, not '" + symbol + "'");
             else add(id_of(symbol), 0);
             if (c == ' ' && !counts.empty()) counts.back() += static_cast<int64_t>(ids.size() - before); // BERT has no token for it
             else counts.push_back(static_cast<int64_t>(ids.size() - before));
@@ -210,6 +231,53 @@ private:
         if (it == phonemes_.end()) throw Error("the model does not know the pinyin '" + pinyin + "'");
         for (const auto & phoneme : it->second) add(id_of(phoneme), tone);
         return static_cast<int64_t>(it->second.size());
+    }
+
+    // Adds what BERT takes as one piece: a word, also with an apostrophe or with symbols that are not punctuation, as in "m²".
+    // It makes one or more tokens of it, which share the phonemes. Returns where it ends.
+    template <class Add> size_t add_words(const Text & text, size_t i, const TextToAudio::Options & options, Add && add, std::vector<int64_t> & counts) const {
+        const auto  letter_at = [&](size_t at) { return at < text.size() && is_letter(text[at]); };
+        std::string piece;
+        size_t      count = 0;
+        const auto  add_one = [&](int64_t id) {
+            add(id, 0);
+            ++count;
+        };
+        while (i < text.size() && text[i] != ' ' && !unicode::is_han(text[i]) && (begins_word(text[i]) || !unicode::is_bert_punctuation(text[i]))) {
+            if (!begins_word(text[i])) {
+                unicode::append(piece, text[i]);
+                if (!is_letter(text[i]) && !unicode::is_control(text[i])) add_one(unknown_); // BERT drops those
+                ++i;
+                continue;
+            }
+            std::string word;
+            for (; letter_at(i) || (i < text.size() && text[i] == '\'' && letter_at(i + 1)); ++i) unicode::append(word, text[i]);
+            piece += word;
+            for (const int64_t id : phonemes_of(word, options)) add_one(id);
+        }
+        const size_t tokens = bert_->encode(piece).ids.size() - 2; // without [CLS] and [SEP]
+        for (size_t k = 0; k < tokens; ++k) counts.push_back(static_cast<int64_t>(count * (k + 1) / tokens - count * k / tokens));
+        return i;
+    }
+
+    std::vector<int64_t> phonemes_of(const std::string & word, const TextToAudio::Options & options) const {
+        const std::string said = options.phonemize ? options.phonemize(word) : word;
+        // pinyin() gives back what is not Chinese. A single letter can be its own sound.
+        if (said == word && word.size() > 1) throw Error("Bert-VITS2 needs the phonemes of '" + word + "', in IPA: set phonemize, for example to chinese_and_words()");
+        const Text           ipa = unicode::decode(said);
+        std::vector<int64_t> out;
+        for (size_t i = 0; i < ipa.size();) {
+            const auto sound = std::find_if(std::begin(kSounds), std::end(kSounds), [&](const auto & s) { return ipa.compare(i, Text(s.first).size(), s.first) == 0; });
+            if (sound != std::end(kSounds)) {
+                out.push_back(id_of(sound->second));
+                i += Text(sound->first).size();
+                continue;
+            }
+            // Marks of stress and length are letters to Unicode ("Lm"), and say nothing here.
+            const char32_t c = ipa[i++];
+            if (begins_word(c) && !(c >= 0x2b0 && c <= 0x2ff)) out.push_back(unknown_);
+        }
+        return out;
     }
 
     static std::vector<std::string> split(const std::string & text) {

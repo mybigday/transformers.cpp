@@ -58,11 +58,15 @@ inline bool is_ascii(std::string_view s) {
 // The classes are those of Hugging Face `tokenizers`; see tools/unicode_tables.py.
 bool is_whitespace(char32_t c);
 bool is_punctuation(char32_t c); // P*
+bool is_bert_punctuation(char32_t c); // P* and all symbols of ASCII, each of which BERT makes a token
 bool is_number(char32_t c);      // N*
 bool is_mark(char32_t c);        // M*
 bool is_nonspacing_mark(char32_t c);
 bool is_control(char32_t c); // C* except unassigned
 bool is_word(char32_t c);    // kWord
+
+// Chinese characters, also those of Japanese and Korean, and 〇
+constexpr bool is_han(char32_t c) { return (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0x20000 && c <= 0x323af) || c == 0x3007; }
 
 // \w as the reference implementation defines it, which is not that of PCRE.
 constexpr char kWord[] = R"([\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\x{200c}\x{200d}])";

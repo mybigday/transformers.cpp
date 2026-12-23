@@ -435,6 +435,7 @@ struct TextToAudio {
 
         /// The text as phonemes, for models that do not read letters. Without it, the input must be phonemes already.
         /// For Bert-VITS2 this gets the Chinese characters and returns the pinyin of each: "ni2 hao3" for "你好".
+        /// It also gets each word of another script between them, and returns IPA: "hɛlˈoʊ" for "Hello".
         /// phonemizer.h has such functions.
         std::function<std::string(const std::string & text)> phonemize;
 

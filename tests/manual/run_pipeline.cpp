@@ -181,7 +181,8 @@ json run_task(const std::string & task, const std::string & model, const LoadOpt
             if (j.count("phonemis")) { // the language, the directory, and whether to write IPA
                 PhonemisOptions how;
                 how.ipa     = j["phonemis"].at(2).get<bool>();
-                o.phonemize = phonemis(j["phonemis"].at(0), std::filesystem::u8path(j["phonemis"].at(1).get<std::string>()), how);
+                auto words  = phonemis(j["phonemis"].at(0), std::filesystem::u8path(j["phonemis"].at(1).get<std::string>()), how);
+                o.phonemize = j.count("pinyin") ? chinese_and_words(o.phonemize, std::move(words)) : std::move(words);
             }
             if (j.count("speaker_audio")) o.speaker_audio = read_wav(j["speaker_audio"]);
             if (j.count("speaker")) o.speaker = json::parse(open_file(std::filesystem::u8path(j["speaker"].get<std::string>()))->text());

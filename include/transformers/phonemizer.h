@@ -35,6 +35,10 @@ struct PinyinOptions {
 /// is. By cpp-pinyin; `dictionary` is its directory data/dialects/mandarin (CC BY-SA 4.0).
 Phonemizer pinyin(const std::filesystem::path & dictionary, PinyinOptions options = {});
 
+/// For Chinese with words of another language between it: `chinese` for texts with Chinese characters, `words` for others.
+/// Bert-VITS2 asks for each on its own, so this reads both: chinese_and_words(pinyin(...), phonemis("en-us", ...)).
+Phonemizer chinese_and_words(Phonemizer chinese, Phonemizer words);
+
 struct PhonemisOptions {
     bool small_lexicon = false; ///< for English: half as large, with fewer rare words
 

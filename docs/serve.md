@@ -55,11 +55,11 @@ Some models read phonemes or pinyin and not letters. Name the data for that afte
 
 ```sh
 tfcpp serve Kokoro-82M-v1.0-ONNX --phonemis en-us=Phonemis/data/en-us --phonemis fr=Phonemis/data/fr
-tfcpp serve Bert-VITS2 --pinyin cpp-pinyin/data/dialects/mandarin
+tfcpp serve Bert-VITS2 --pinyin cpp-pinyin/data/dialects/mandarin --phonemis en-us=Phonemis/data/en-us
 tfcpp serve OuteTTS-0.2-500M --part codec=WavTokenizer-large-speech-75token_decode
 ```
 
-With several languages, the first letter of a Kokoro voice chooses one, or `language` in the request does. The data of Phonemis is in Git LFS, so clone its repo; an archive from GitHub does not have it. A long text is spoken in parts of a few sentences.
+With several languages, the first letter of a Kokoro voice chooses one, or `language` in the request does. The data of Phonemis is in Git LFS, so clone its repo; an archive from GitHub does not have it. Bert-VITS2 needs pinyin, and `--phonemis` only for English words in Chinese. A long text is spoken in parts of a few sentences.
 
 ## Many requests
 

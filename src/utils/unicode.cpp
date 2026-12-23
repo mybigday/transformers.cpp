@@ -95,6 +95,11 @@ bool is_punctuation(char32_t c) {
     return contains(kPunctuation, c);
 }
 
+bool is_bert_punctuation(char32_t c) {
+    if (c < 0x80) return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
+    return is_punctuation(c);
+}
+
 bool is_number(char32_t c) {
     const auto k = category(c);
     return k >= UTF8PROC_CATEGORY_ND && k <= UTF8PROC_CATEGORY_NO;
