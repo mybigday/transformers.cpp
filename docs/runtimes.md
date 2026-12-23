@@ -15,7 +15,7 @@ The [table of tasks](../README.md#supported-tasks) says what was tested with whi
 
 `make_ort_backend()` takes the path of the library, or an `OrtApiBase *` for a runtime that is linked statically. Without either, it looks for the library with the usual name.
 
-`LoadOptions::session.providers` has the execution providers in order of preference; the CPU always comes last. `LoadOptions::dtype` chooses the files, such as `"q4"`, and `LoadOptions::graph_dtypes` does so for single graphs.
+`LoadOptions::session.providers` has the execution providers in order of preference; the CPU always comes last. A library that the application registered with ONNX Runtime comes before a provider of the same name that the runtime was built with. `LoadOptions::dtype` chooses the files, such as `"q4"`, and `LoadOptions::graph_dtypes` does so for single graphs.
 
 A graph can have quantized inputs and outputs. Their scales come from the `QuantizeLinear` and `DequantizeLinear` nodes next to them, so the configs need not repeat them. For a model compiled for the Qualcomm NPU, set the directory and the provider; this was not tested on such a device yet:
 

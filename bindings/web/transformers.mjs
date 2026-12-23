@@ -55,8 +55,22 @@
  * Options have the names of transformers, such as `top_k` and `max_new_tokens`. `on_text(text, input)` gets text as it is made, and
  * ends it by returning false. `reuse_cache` keeps the cache of a chat for its next turn.
  *
+ * An input that is a chat can also be `{ messages, tools, add_generation_prompt, ... }`, with what else its template takes.
+ *
+ * Voice activity detection also has `stream(sampling_rate, options)`, for audio that is still coming.
+ *
  * Call `release()` when it is not needed any more.
- * @typedef {((input: any, options?: object) => Promise<any>) & { release: () => Promise<void> }} Pipeline
+ * @typedef {((input: any, options?: object) => Promise<any>) & { stream: (sampling_rate: number, options?: object) => Promise<SpeechStream>, release: () => Promise<void> }} Pipeline
+ */
+
+/**
+ * Where someone speaks in audio that is still coming. Events are `{ type: 'start' | 'speech' | 'end', probability, samples, segment }`.
+ * @typedef {object} SpeechStream
+ * @property {(samples: Float32Array) => Promise<{ events: object[], speaking: boolean, time: number, probability: number }>} push Parts of any length.
+ * @property {() => Promise<object>} finish The audio is over: returns what push() does, and is ready for another audio.
+ * @property {(options: object) => Promise<void>} setOptions From the next frame on.
+ * @property {() => Promise<void>} reset Forgets everything, for another audio.
+ * @property {() => Promise<void>} release Frees it.
  */
 
 /**
@@ -76,6 +90,7 @@
  * @property {(name: string) => Promise<any>} json Reads a file as JSON.
  * @property {(file: string, options?: SessionOptions) => Promise<Session>} load Loads one graph.
  * @property {(task: string, options?: PipelineOptions) => Promise<Pipeline>} pipeline Makes a function that runs a task.
+ * @property {(chat: object[] | object) => Promise<string>} chatText The text that the model gets for a chat, by its template.
  * @property {() => Promise<void>} close Frees it, except for what pipelines and sessions still need.
  */
 
@@ -311,7 +326,7 @@ class LiteRtSession {
 // ---- the API ------------------------------------------------------------------------------------
 
 // The C++ functions that may wait for JavaScript; the same as JSPI_EXPORTS in CMakeLists.txt.
-const ASYNC = new Set(['tfcpp_open_gtuf', 'tfcpp_text', 'tfcpp_load', 'tfcpp_run', 'tfcpp_pipeline', 'tfcpp_pipeline_run'])
+const ASYNC = new Set(['tfcpp_open_gtuf', 'tfcpp_text', 'tfcpp_load', 'tfcpp_run', 'tfcpp_pipeline', 'tfcpp_pipeline_run', 'tfcpp_chat_text', 'tfcpp_stream', 'tfcpp_stream_push'])
 
 // The bytes of a typed array, as C++ reads files
 const dataFile = (array) => new BlobFile(new Blob([array]))
@@ -383,6 +398,7 @@ export class Runtime {
       json: async (name) =>
         JSON.parse(await this.#call('tfcpp_text', 'string', ['number', 'string'], [pointer, name])),
       load: (file, sessionOptions) => this.#load(pointer, file, sessionOptions),
+      chatText: (chat) => this.#call('tfcpp_chat_text', 'string', ['number', 'string'], [pointer, JSON.stringify(chat)]),
       pipeline: (task, options) => this.#pipeline(pointer, files, task, options),
       close: () => this.#free('_tfcpp_close', pointer),
       [POINTER]: pointer,
@@ -436,7 +452,27 @@ export class Runtime {
         held.forEach((id) => this.#host.take(id))
       }
     }
-    return Object.assign(run, { release: () => this.#free('_tfcpp_pipeline_release', pointer) })
+    return Object.assign(run, {
+      stream: (sampling_rate, options) => this.#stream(pointer, sampling_rate, options),
+      release: () => this.#free('_tfcpp_pipeline_release', pointer),
+    })
+  }
+
+  async #stream(pipeline, sampling_rate, options = {}) {
+    const pointer = await this.#call('tfcpp_stream', 'number', ['number', 'number', 'string'], [pipeline, sampling_rate, JSON.stringify(options)])
+    const push = async (samples) => {
+      const given = samples && { $data: this.#host.add(dataFile(samples)), size: samples.byteLength }
+      const reply = await this.#call('tfcpp_stream_push', 'string', ['number', 'string'], [pointer, JSON.stringify(given)])
+      return JSON.parse(reply, (_, value) => (value?.$data !== undefined ? this.#host.take(value.$data).data : value))
+    }
+    const set = (text) => this.#call('tfcpp_stream_set', 'number', ['number', 'string'], [pointer, text]).then(() => {})
+    return {
+      push,
+      finish: () => push(null),
+      setOptions: (changed) => set(JSON.stringify(changed)),
+      reset: () => set(''),
+      release: () => this.#free('_tfcpp_stream_release', pointer),
+    }
   }
 
   async #load(model, file, { providers = [], config = {} } = {}) {

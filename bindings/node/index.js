@@ -1,0 +1,49 @@
+const { existsSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+const { makeRuntime } = require('../common/native.js')
+
+const ADDON = 'transformers-node.node'
+
+// Next to this file: what is published, and what `npm run build:node` makes
+const load = () => {
+  const found = [join(__dirname, 'prebuilds', `${process.platform}-${process.arch}`, ADDON), join(__dirname, 'build', 'Release', ADDON)].find((path) => existsSync(path))
+  if (!found) throw new Error(`@fugood/transformers.cpp has no addon for ${process.platform}-${process.arch}: build it with \`npm run build:node\``)
+  return require(found)
+}
+
+const LIBRARIES = { linux: 'libonnxruntime.so.1', darwin: 'libonnxruntime.1.dylib', win32: 'onnxruntime.dll' }
+
+// The library of onnxruntime-node, which is loaded only once when the application uses that too
+const ortLibrary = () => {
+  let root
+  try {
+    root = dirname(require.resolve('onnxruntime-node/package.json'))
+  } catch {
+    return '' // the usual name
+  }
+  const path = join(root, 'bin', 'napi-v6', process.platform, process.arch, LIBRARIES[process.platform] ?? '')
+  // Electron unpacks libraries from its archive.
+  return path.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')
+}
+
+// The result comes after the last text, as in the other bindings.
+const inOrder = (addon) => ({
+  ...addon,
+  run(pipeline, inputs, options, data, on_text) {
+    if (!on_text) return addon.run(pipeline, inputs, options, data, null)
+    let end
+    const ended = new Promise((resolve) => {
+      end = resolve
+    })
+    const { promise, stop } = addon.run(pipeline, inputs, options, data, (text, i) => (text === null ? end() : on_text(text, i)))
+    return { promise: promise.finally(() => ended), stop }
+  },
+})
+
+let native
+
+/** @see ../common/index.d.ts */
+exports.createRuntime = async ({ runtime = 'ort', library } = {}) => {
+  native ??= inOrder(load())
+  return makeRuntime(native, native.openRuntime(runtime, library ?? (runtime === 'ort' ? ortLibrary() : '')))
+}

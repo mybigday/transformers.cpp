@@ -14,8 +14,12 @@
 #include "onnxruntime_cxx_api.h"
 #include "onnxruntime_session_options_config_keys.h"
 
+#include <algorithm>
+#include <cstring>
+#include <functional>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 
 #ifdef _WIN32
 #    ifndef NOMINMAX
@@ -33,7 +37,10 @@ namespace transformers {
 
 namespace {
 
-const OrtApiBase * load_library(fs::path path) {
+// A function of the library that is not in its API table
+using FindSymbol = std::function<void *(const char * name)>;
+
+std::pair<const OrtApiBase *, FindSymbol> load_library(fs::path path) {
     using GetApiBase = const OrtApiBase *(ORT_API_CALL *) ();
     std::string why;
 #ifdef _WIN32
@@ -66,7 +73,14 @@ const OrtApiBase * load_library(fs::path path) {
         throw Error("cannot load ONNX Runtime" + (path.empty() ? std::string() : " from " + path.u8string()) + ": " + why);
     }
     // The library stays loaded for the life of the process: ONNX Runtime does not support unloading.
-    return reinterpret_cast<GetApiBase>(symbol)();
+    const FindSymbol find = [handle](const char * name) {
+#ifdef _WIN32
+        return reinterpret_cast<void *>(GetProcAddress(handle, name));
+#else
+        return dlsym(handle, name);
+#endif
+    };
+    return { reinterpret_cast<GetApiBase>(symbol)(), find };
 }
 
 // Runs `f`, reporting failures of ONNX Runtime as Error.
@@ -350,7 +364,7 @@ fs::path common_directory(const fs::path & a, const fs::path & b) {
 
 class OrtBackend final : public Backend {
 public:
-    explicit OrtBackend(const OrtApiBase * base) {
+    explicit OrtBackend(const OrtApiBase * base, FindSymbol find_symbol = {}) : find_symbol_(std::move(find_symbol)) {
         if (!base) throw Error("ONNX Runtime has no API table");
         version_             = base->GetVersionString();
         const OrtApi * api   = base->GetApi(ORT_API_VERSION);
@@ -376,7 +390,7 @@ public:
             Ort::SessionOptions so;
             if (options.intra_op_threads > 0) so.SetIntraOpNumThreads(options.intra_op_threads);
             for (const auto & ep : options.providers) {
-                if (ep.name != "CPU") so.AppendExecutionProvider(ep.name, { ep.options.begin(), ep.options.end() });
+                if (ep.name != "CPU" && ep.name != "CPUExecutionProvider") append(so, ep);
             }
             for (const auto & [key, value] : options.config) so.AddConfigEntry(key.c_str(), value.c_str());
             std::string embedded; // `model` may point to it
@@ -408,6 +422,43 @@ public:
     }
 
 private:
+    // Libraries that the application registered with ONNX Runtime come first. Then those that the runtime was built with, of which
+    // two cannot be named in the usual way.
+    void append(Ort::SessionOptions & so, const ExecutionProvider & ep) const {
+        std::vector<Ort::ConstEpDevice> devices;
+        for (const auto & device : env_->GetEpDevices()) {
+            const std::string name = device.EpName();
+            if (name == ep.name || name == ep.name + "ExecutionProvider") devices.push_back(device);
+        }
+        if (!devices.empty()) {
+            // Several devices of one provider are alternatives: the most specialized one is what it is for.
+            const auto rank = [](const Ort::ConstEpDevice & d) { return d.Device().Type() == OrtHardwareDeviceType_NPU ? 0 : d.Device().Type() == OrtHardwareDeviceType_GPU ? 1 : 2; };
+            devices = { *std::min_element(devices.begin(), devices.end(), [&](const auto & a, const auto & b) { return rank(a) < rank(b); }) };
+            const std::unordered_map<std::string, std::string> options(ep.options.begin(), ep.options.end());
+            so.AppendExecutionProvider_V2(*env_, devices, options);
+        } else if (ep.name == "CUDA" || ep.name == "CUDAExecutionProvider") {
+            const OrtApi &                  api = Ort::GetApi();
+            OrtCUDAProviderOptionsV2 *      raw = nullptr;
+            Ort::ThrowOnError(api.CreateCUDAProviderOptions(&raw));
+            const std::unique_ptr<OrtCUDAProviderOptionsV2, void (*)(OrtCUDAProviderOptionsV2 *)> cuda(raw, api.ReleaseCUDAProviderOptions);
+            std::vector<const char *> keys, values;
+            for (const auto & [key, value] : ep.options) {
+                keys.push_back(key.c_str());
+                values.push_back(value.c_str());
+            }
+            Ort::ThrowOnError(api.UpdateCUDAProviderOptions(cuda.get(), keys.data(), values.data(), keys.size()));
+            so.AppendExecutionProvider_CUDA_V2(*cuda);
+        } else if (ep.name == "NNAPI" || ep.name == "NnapiExecutionProvider") {
+            using Append = OrtStatus *(ORT_API_CALL *) (OrtSessionOptions *, uint32_t);
+            const auto nnapi = reinterpret_cast<Append>(find_symbol_ ? find_symbol_("OrtSessionOptionsAppendExecutionProvider_Nnapi") : nullptr);
+            if (!nnapi) throw Error("this ONNX Runtime was built without NNAPI");
+            const auto flags = ep.options.find("flags");
+            Ort::ThrowOnError(nnapi(so, flags == ep.options.end() ? 0 : static_cast<uint32_t>(std::stoul(flags->second))));
+        } else {
+            so.AppendExecutionProvider(ep.name, { ep.options.begin(), ep.options.end() });
+        }
+    }
+
     struct MissingOperator {};
 
     struct Changes {
@@ -553,6 +604,7 @@ private:
     }
 
     std::string               version_;
+    FindSymbol                find_symbol_;
     std::shared_ptr<Ort::Env> env_;
 };
 
@@ -563,7 +615,8 @@ std::shared_ptr<Backend> make_ort_backend(const OrtApiBase * api_base) {
 }
 
 std::shared_ptr<Backend> make_ort_backend(const fs::path & library) {
-    return make_ort_backend(load_library(library));
+    auto [api_base, find_symbol] = load_library(library);
+    return std::make_shared<OrtBackend>(api_base, std::move(find_symbol));
 }
 
 } // namespace transformers

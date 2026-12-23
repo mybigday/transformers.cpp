@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.18)
+project(transformers-react-native LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+foreach(part BUILD_TOOLS BUILD_TESTS GRAMMAR PINYIN PHONEMIS)
+    set(TFCPP_${part} OFF CACHE BOOL "")
+endforeach()
+add_subdirectory(../../.. transformers.cpp)
+
+find_package(ReactAndroid REQUIRED CONFIG)
+find_package(fbjni REQUIRED CONFIG)
+add_library(transformers-react-native SHARED src/main/cpp/adapter.cpp ../cpp/install.cpp)
+target_include_directories(transformers-react-native PRIVATE ../cpp)
+target_compile_options(transformers-react-native PRIVATE -fvisibility=hidden)
+target_link_libraries(transformers-react-native PRIVATE tfcpp-c ReactAndroid::jsi ReactAndroid::reactnative fbjni::fbjni)
+target_link_options(transformers-react-native PRIVATE -Wl,--exclude-libs,ALL)

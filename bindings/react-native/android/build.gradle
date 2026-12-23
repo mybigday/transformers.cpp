@@ -1,0 +1,42 @@
+apply plugin: 'com.android.library'
+
+def option = { name, fallback -> rootProject.ext.has(name) ? rootProject.ext.get(name) : fallback }
+def architectures = (project.properties['reactNativeArchitectures'] ?: 'armeabi-v7a,x86,x86_64,arm64-v8a').split(',')
+// Another ONNX Runtime than the one below: set this in gradle.properties, or to "none" when the app brings its own.
+def onnxruntime = project.properties['transformersCpp.onnxruntime'] ?: 'com.microsoft.onnxruntime:onnxruntime-android:1.31.1'
+
+android {
+  namespace 'com.fugood.transformerscpp'
+  compileSdkVersion option('compileSdkVersion', 35)
+  if (rootProject.ext.has('ndkVersion')) ndkVersion rootProject.ext.ndkVersion
+
+  defaultConfig {
+    minSdkVersion option('minSdkVersion', 24)
+    externalNativeBuild {
+      cmake {
+        arguments '-DANDROID_STL=c++_shared', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DCMAKE_BUILD_TYPE=Release'
+        targets 'transformers-react-native'
+        abiFilters(*architectures)
+      }
+    }
+  }
+  buildFeatures { prefab true }
+  externalNativeBuild { cmake { path 'CMakeLists.txt' } }
+  packagingOptions {
+    jniLibs { excludes += ['**/libc++_shared.so', '**/libfbjni.so', '**/libjsi.so', '**/libreactnative.so'] }
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+repositories {
+  google()
+  mavenCentral()
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  if (onnxruntime != 'none') implementation onnxruntime
+}

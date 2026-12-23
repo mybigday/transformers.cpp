@@ -1,0 +1,75 @@
+// The Node.js binding with small graphs: npm run build:node && npm run test:node
+import assert from 'node:assert/strict'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import binding from '../../bindings/node/index.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const IDS = [27, 29, 24, 13, 18, 19, 20, 12] // as natively
+const options = { max_new_tokens: 8 }
+let dir
+let model
+let generate
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'tfcpp-模型-')) // paths are UTF-8
+  mkdirSync(join(dir, 'onnx'))
+  cpSync(join(here, '../fixtures/generation/growing.onnx'), join(dir, 'onnx/model.onnx'))
+  const json = (name, value) => writeFileSync(join(dir, name), JSON.stringify(value))
+  const vocab = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`w${i}`, i]))
+  json('config.json', { model_type: 'gpt2', architectures: ['GPT2LMHeadModel'], max_position_embeddings: 32 })
+  json('tokenizer.json', { added_tokens: [], pre_tokenizer: { type: 'WhitespaceSplit' }, model: { type: 'WordLevel', unk_token: 'w0', vocab } })
+  json('tokenizer_config.json', { chat_template: '{% for m in messages %}{{ m.content }}{% endfor %}{% for t in tools or [] %} {{ t.name }}{% endfor %}{% if add_generation_prompt %} w3{% endif %}' })
+  model = await (await binding.createRuntime({ library: process.env.TFCPP_ORT_LIBRARY })).open(dir)
+  generate = await model.pipeline('text-generation', { providers: ['CPU'], intra_op_threads: 1 })
+})
+after(async () => {
+  await generate?.release()
+  await model?.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('files', async () => {
+  assert.ok(model.files.some((f) => f.name === 'onnx/model.onnx' && f.size > 0))
+  assert.equal((await model.json('config.json')).model_type, 'gpt2')
+  await assert.rejects(model.text('nope.json'), /nope\.json/)
+})
+
+test('one input, a batch, and calls at the same time', async () => {
+  const one = await generate('w1 w2 w3', options)
+  assert.deepEqual(one.ids, IDS)
+  assert.equal(one.finish_reason, 'length')
+  assert.deepEqual((await generate(['w1 w2 w3', 'w1 w2 w3'], options)).map((r) => r.ids), [IDS, IDS])
+  const many = await Promise.all([1, 2, 3, 4, 5, 6].map(() => generate('w1 w2 w3', options)))
+  for (const r of many) assert.deepEqual(r.ids, IDS)
+})
+
+test('chats', async () => {
+  const messages = [{ role: 'user', content: 'w1' }]
+  const chat = { messages, tools: [{ name: 'w2' }], add_generation_prompt: true }
+  assert.equal(await model.chatText(chat), 'w1 w2 w3')
+  assert.equal(await model.chatText(messages), 'w1')
+  assert.deepEqual((await generate(chat, options)).ids, IDS)
+})
+
+test('text as it is made', async () => {
+  let text = ''
+  const whole = await generate('w1 w2 w3', { ...options, on_text: (part) => void (text += part) })
+  assert.equal(text, whole.text)
+  await assert.rejects(generate('w1 w2 w3', { ...options, on_text: () => { throw new Error('of the app') } }), /of the app/)
+  await assert.rejects(generate('w1', { ...options, signal: AbortSignal.abort() }), { name: 'AbortError' })
+  assert.deepEqual((await generate('w1 w2 w3', options)).ids, IDS) // still works
+})
+
+test('errors', async () => {
+  await assert.rejects(model.pipeline('no-task'), /unknown task 'no-task'/)
+  await assert.rejects(model.pipeline('text-generation', { providers: ['Nope'] }), /Nope/)
+  await assert.rejects(generate('w1', { max_new_tokens: 'x' }), /number/)
+  await assert.rejects(generate.stream(16000), /voice-activity-detection/)
+  const once = await model.pipeline('text-generation')
+  await once.release()
+  await assert.rejects(once('w1'), /released/)
+})

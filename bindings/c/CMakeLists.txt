@@ -1,0 +1,16 @@
+# The C interface, on which the bindings for Node.js and React Native are built
+if(NOT TARGET tfcpp-dr_libs)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/dr_libs ${PROJECT_BINARY_DIR}/third_party/dr_libs)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/stb ${PROJECT_BINARY_DIR}/third_party/stb)
+endif()
+
+add_library(tfcpp-c STATIC tfcpp.cpp ../common/pipelines.cpp ${PROJECT_SOURCE_DIR}/tools/serve/media.cpp)
+add_library(transformers::c ALIAS tfcpp-c)
+target_include_directories(tfcpp-c PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}> PRIVATE ${PROJECT_SOURCE_DIR}/tools/serve ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(tfcpp-c PRIVATE transformers-pipelines tfcpp-dr_libs tfcpp-stb)
+target_compile_definitions(tfcpp-c PRIVATE $<$<BOOL:${TFCPP_BACKEND_ORT}>:TFCPP_BACKEND_ORT> $<$<BOOL:${TFCPP_BACKEND_LITERT}>:TFCPP_BACKEND_LITERT>)
+if(MSVC)
+    target_compile_options(tfcpp-c PRIVATE /W3 /utf-8 /bigobj)
+else()
+    target_compile_options(tfcpp-c PRIVATE -Wall -Wextra)
+endif()
