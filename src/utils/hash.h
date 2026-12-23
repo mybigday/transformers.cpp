@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace transformers {
 
@@ -41,6 +42,14 @@ public:
             x = (x ^ (x >> 33)) * kSecond;
             x = (x ^ (x >> 29)) * kThird;
             x ^= x >> 32;
+        }
+        return out;
+    }
+
+    std::string text() const { // the key in hexadecimal
+        std::string out;
+        for (const uint64_t half : key()) {
+            for (int bits = 60; bits >= 0; bits -= 4) out += "0123456789abcdef"[(half >> bits) & 15];
         }
         return out;
     }

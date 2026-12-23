@@ -40,27 +40,8 @@ Context read_context(Reader & in, const Field & node) {
     return out;
 }
 
-} // namespace
-
-std::set<std::string> context_files(const Blob & model) {
-    Reader                in(model);
-    std::set<std::string> out;
-    for (uint64_t pos = 0; pos < in.size();) {
-        const Field f = read_field(in, pos, in.size());
-        pos           = f.end;
-        if (f.number != 7 || f.wire != 2) continue;
-        for (uint64_t p = f.body; p < f.end;) {
-            const Field node = read_field(in, p, f.end);
-            p                = node.end;
-            if (node.number != 1 || node.wire != 2) continue;
-            const Context context = read_context(in, node);
-            if (context.is_context && !context.embedded && !context.file.empty()) out.insert(context.file);
-        }
-    }
-    return out;
-}
-
-std::string embed_contexts(const Blob & model, const std::function<void(const std::string &, std::string &)> & append) {
+// Changes what the nodes with a file have for ep_cache_context and embed_mode.
+std::string replace_contexts(const Blob & model, bool embed, const std::function<void(const std::string &, std::string &)> & append) {
     Reader     in(model);
     const auto copy = [&](const Field & f, std::string & out) { in.append(f.start, f.end - f.start, out); };
     std::string out;
@@ -85,7 +66,7 @@ std::string embed_contexts(const Blob & model, const std::function<void(const st
             attribute.clear();
             put_bytes(attribute, 1, "embed_mode");
             put_varint(attribute, 3 << 3);
-            put_varint(attribute, 1);
+            put_varint(attribute, embed);
             put_varint(attribute, 20 << 3); // type: INT
             put_varint(attribute, 2);
             put_bytes(node, 5, attribute);
@@ -94,6 +75,34 @@ std::string embed_contexts(const Blob & model, const std::function<void(const st
         put_bytes(out, 7, graph);
     });
     return out;
+}
+
+} // namespace
+
+std::set<std::string> context_files(const Blob & model) {
+    Reader                in(model);
+    std::set<std::string> out;
+    for (uint64_t pos = 0; pos < in.size();) {
+        const Field f = read_field(in, pos, in.size());
+        pos           = f.end;
+        if (f.number != 7 || f.wire != 2) continue;
+        for (uint64_t p = f.body; p < f.end;) {
+            const Field node = read_field(in, p, f.end);
+            p                = node.end;
+            if (node.number != 1 || node.wire != 2) continue;
+            const Context context = read_context(in, node);
+            if (context.is_context && !context.embedded && !context.file.empty()) out.insert(context.file);
+        }
+    }
+    return out;
+}
+
+std::string embed_contexts(const Blob & model, const std::function<void(const std::string &, std::string &)> & append) {
+    return replace_contexts(model, true, append);
+}
+
+std::string rename_contexts(const Blob & model, const std::function<std::string(const std::string &)> & name_of) {
+    return replace_contexts(model, false, [&](const std::string & file, std::string & out) { out = name_of(file); });
 }
 
 } // namespace transformers::onnx

@@ -17,12 +17,17 @@ The [table of tasks](../README.md#supported-tasks) says what was tested with whi
 
 `LoadOptions::session.providers` has the execution providers in order of preference; the CPU always comes last. `LoadOptions::dtype` chooses the files, such as `"q4"`, and `LoadOptions::graph_dtypes` does so for single graphs.
 
-A graph can have quantized inputs and outputs. Their scales come from the `QuantizeLinear` and `DequantizeLinear` nodes next to them, so the configs need not repeat them. For a model compiled for the Qualcomm NPU, set the directory and the provider; this was not tested on such a device yet:
+A graph can have quantized inputs and outputs. Their scales come from the `QuantizeLinear` and `DequantizeLinear` nodes next to them, so the configs need not repeat them. For a model compiled for the Qualcomm NPU, set the directory and the provider:
 
 ```cpp
 options.subfolder         = "qualcomm-snapdragon-8gen3/onnx";
 options.session.providers = { { "QNN", { { "backend_path", "libQnnHtp.so" } } } };
+options.session.context_dir = "/path/of/the/application/cache"; // for GTUF files
 ```
+
+The provider opens what was compiled as a file of its own, so it cannot read it from a GTUF file. With `context_dir` the library writes it there when the model is loaded for the first time, and uses that file from then on. This takes disk space twice. The library never deletes these files, but the application can when no model is loaded. Without `context_dir` such a GTUF file works too, but it takes much more memory and time to load. A directory with the model needs neither.
+
+Whisper small was tested on a QCS6490 with ONNX Runtime 1.31.1.
 
 ## Stopping a run
 

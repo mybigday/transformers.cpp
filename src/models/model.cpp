@@ -2,11 +2,11 @@
 
 #include "models/common/tflite_graph.h"
 #include "onnx/external_data.h"
+#include "source/blob_samples.h"
 #include "source/graph_formats.h"
 #include "source/tflite_dtypes.h"
 #include "transformers/error.h"
 #include "transformers/registry.h"
-#include "utils/hash.h"
 #include "utils/json.h"
 #include "utils/string.h"
 
@@ -24,24 +24,10 @@ const std::pair<const char *, const char *> kSuffixes[] = {
     { "q1", "_q1" },         { "q1f16", "_q1f16" },
 };
 
-// The size of a file, and all of it or samples from the start to the end. Other weights differ nearly everywhere.
-void add_file(const Blob & file, Hash & hash) {
-    constexpr uint64_t kSamples = 64, kSample = 4096;
-    const uint64_t     size = file.size();
-    hash.add(&size, sizeof size);
-    std::vector<uint8_t> bytes(static_cast<size_t>(std::min(size, kSample)));
-    if (bytes.empty()) return;
-    const uint64_t last = size - bytes.size(), count = std::min(kSamples, last / kSample + 2);
-    for (uint64_t i = 0; i < count; ++i) {
-        file.read(last / (count - 1) * i + last % (count - 1) * i / (count - 1), bytes.data(), bytes.size());
-        hash.add(bytes.data(), bytes.size());
-    }
-}
-
 // A graph, and the files that have its weights
 void add_graph(const ModelSource & source, const std::string & file, Hash & hash) {
     const BlobPtr graph = source.get(file);
-    add_file(*graph, hash);
+    add_samples(*graph, hash);
     if (!ends_with(file, ".onnx")) return;
     std::set<std::string> locations;
     try {
@@ -50,7 +36,7 @@ void add_graph(const ModelSource & source, const std::string & file, Hash & hash
         return; // the backend can read it, so it is no reason to fail
     }
     for (const auto & location : locations) {
-        if (const auto data = source.find(onnx::data_name(file, location))) add_file(*data, hash);
+        if (const auto data = source.find(onnx::data_name(file, location))) add_samples(*data, hash);
     }
 }
 
@@ -244,11 +230,7 @@ std::shared_ptr<Model> ModelContext::model(const std::map<std::string, std::stri
         sessions[name] = session;
         add_graph(*source_, file, hash);
     }
-    std::string identity;
-    for (const uint64_t half : hash.key()) {
-        for (int bits = 60; bits >= 0; bits -= 4) identity += "0123456789abcdef"[(half >> bits) & 15];
-    }
-    return std::make_shared<Model>(std::move(sessions), std::move(identity));
+    return std::make_shared<Model>(std::move(sessions), hash.text());
 }
 
 } // namespace transformers

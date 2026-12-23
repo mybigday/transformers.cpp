@@ -53,6 +53,7 @@ add_library(transformers STATIC
     src/onnx/rewrites/lm_head_quantization.cpp
     src/onnx/rewrites/matmul_accuracy_level.cpp
     src/onnx/rewrites/rotary_embedding.cpp
+    src/source/blob_samples.cpp
     src/source/graph_formats.cpp
     src/source/gtuf.cpp
     src/source/litertlm.cpp
@@ -64,6 +65,7 @@ add_library(transformers STATIC
     src/tflite/open_shapes.cpp
     src/tflite/operators.cpp
     src/tflite/quantization.cpp
+    src/utils/atomic_file.cpp
     src/utils/inflate.cpp
     third_party/sha256/sha256.c)
 add_library(transformers::transformers ALIAS transformers)
@@ -153,7 +155,7 @@ if(EMSCRIPTEN)
     return()
 endif()
 
-target_sources(transformers PRIVATE src/source/mapped_file.cpp)
+target_sources(transformers PRIVATE src/source/extract.cpp src/source/mapped_file.cpp)
 if(TFCPP_BACKEND_ORT)
     target_sources(transformers PRIVATE src/backend/ort/ort_backend.cpp)
     target_include_directories(transformers SYSTEM PRIVATE third_party/onnxruntime/include)

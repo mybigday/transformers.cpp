@@ -8,6 +8,7 @@
 #include "onnx/rewrites/last_position_logits.h"
 #include "onnx/rewrites/linear_attention_fusion.h"
 #include "onnx/rewrites/matmul_accuracy_level.h"
+#include "source/extract.h"
 #include "transformers/error.h"
 #include "transformers/stop.h"
 
@@ -400,13 +401,19 @@ public:
                 if (ep.name != "CPU") so.AppendExecutionProvider(ep.name, { ep.options.begin(), ep.options.end() });
             }
             for (const auto & [key, value] : options.config) so.AddConfigEntry(key.c_str(), value.c_str());
-            std::string embedded; // `model` may point to it
+            std::string changed; // `model` may point to it
             if (const auto contexts = onnx::context_files(*model); !contexts.empty() && !options.config.count(kOrtSessionOptionEpContextFilePath)) {
                 if (const auto beside = beside_contexts(source, file, *model, contexts)) {
                     so.AddConfigEntry(kOrtSessionOptionEpContextFilePath, beside->u8string().c_str());
                 } else {
-                    embedded = onnx::embed_contexts(*model, [&](const std::string & name, std::string & out) { onnx::append_range(*source.get(onnx::data_name(file, name)), 0, std::nullopt, out); });
-                    model    = memory_blob(embedded.data(), embedded.size());
+                    if (options.context_dir.empty()) {
+                        changed = onnx::embed_contexts(*model, [&](const std::string & name, std::string & out) { onnx::append_range(*source.get(onnx::data_name(file, name)), 0, std::nullopt, out); });
+                    } else {
+                        changed = onnx::rename_contexts(*model, [&](const std::string & name) { return extract_to(options.context_dir, *source.get(onnx::data_name(file, name)), ".bin").filename().u8string(); });
+                        // Only its directory matters: there is no such file.
+                        so.AddConfigEntry(kOrtSessionOptionEpContextFilePath, (options.context_dir / "model.onnx").u8string().c_str());
+                    }
+                    model = memory_blob(changed.data(), changed.size());
                 }
             }
             const auto open = [&](const Changes & changes) {
