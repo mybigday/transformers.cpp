@@ -20,6 +20,12 @@ const outputs = await session.run({ input_features: tensor })
 - Call `release()` on what `pipeline()` and `load()` return, and `close()` on the model.
 - The pipelines make the WebAssembly file larger: 3.5 MB instead of 0.3 MB (1.1 MB with gzip). `-DTFCPP_PIPELINES=OFF` leaves them out.
 
+Choose the entry of ONNX Runtime Web by the provider. This is what we saw with version 1.31.1:
+
+- For the CPU, import `onnxruntime-web/wasm`, which is also the smallest, or `onnxruntime-web`.
+- For WebGPU, import `onnxruntime-web/webgpu`. With `onnxruntime-web`, the provider `webgpu` gave wrong tokens for a q8 model (SmolLM2). This was on a software GPU only; a real GPU was not tested.
+- The CPU of `onnxruntime-web/webgpu` has no `GatherBlockQuantized` for some models, such as GLiNER2.5 in q4f16, so do not use this entry for the CPU only.
+
 For `.tflite` graphs, use [LiteRT.js](https://www.npmjs.com/package/@litertjs/core), or both runtimes:
 
 ```js
