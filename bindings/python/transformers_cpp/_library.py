@@ -21,6 +21,10 @@ class Error(RuntimeError):
     """What transformers.cpp could not do"""
 
 
+class Cancelled(Error):
+    """A run that a Stop has ended, of a task that has no text to return"""
+
+
 class Bytes(ctypes.Structure):
     _fields_ = [("data", c_void_p), ("size", c_size_t)]
 
@@ -40,8 +44,11 @@ FUNCTIONS = {
     "model_chat_text": (c_void_p, [c_void_p, c_char_p]),
     "model_free": (None, [c_void_p]),
     "pipeline_new": (c_void_p, [c_void_p, c_void_p, c_char_p, c_char_p]),
-    "pipeline_run": (c_void_p, [c_void_p, c_char_p, c_char_p, POINTER(Bytes), c_size_t, OnText, c_void_p]),
+    "pipeline_run": (c_void_p, [c_void_p, c_char_p, c_char_p, POINTER(Bytes), c_size_t, OnText, c_void_p, c_void_p]),
     "pipeline_free": (None, [c_void_p]),
+    "stop_new": (c_void_p, []),
+    "stop_request": (None, [c_void_p]),
+    "stop_free": (None, [c_void_p]),
     "stream_new": (c_void_p, [c_void_p, c_int, c_char_p]),
     "stream_push": (c_void_p, [c_void_p, c_void_p, c_size_t]),
     "stream_reset": (c_int, [c_void_p]),

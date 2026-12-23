@@ -87,8 +87,7 @@ function makePipeline(native, handle) {
         stop()
       }
     }
-    // Always, as this is also how a run ends early
-    const given = JSON.stringify({ ...pack(options, data), on_text: 1 })
+    const given = JSON.stringify({ ...pack(options, data), ...(on_text && { on_text: 1 }) })
     const call = native.run(handle, JSON.stringify(pack(batch ? input : [input], data)), given, data, on_text ? guarded : null)
     stop = call.stop
     signal?.addEventListener?.('abort', stop)
@@ -96,6 +95,10 @@ function makePipeline(native, handle) {
       const results = unpack(await call.promise)
       if (failed) throw failed.error
       return batch ? results : results[0]
+    } catch (error) {
+      if (failed) throw failed.error
+      if (signal?.aborted) throw signal.reason ?? Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }) // React Native may have no reason
+      throw error
     } finally {
       signal?.removeEventListener?.('abort', stop)
     }

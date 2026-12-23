@@ -24,7 +24,7 @@ class Segmenter final : public Pipeline<ImageSegmentation> {
 public:
     explicit Segmenter(ModelContext & context) : processor_(context.processor()), model_(context.load<ImageSegmentationModel>()), labels_(context.config()) {}
 
-    std::vector<Output> run_batch(const std::vector<Image> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Image> & inputs, const Options & options) override {
         std::vector<Output> out;
         for (const auto & image : inputs) {
             const auto   logits = model_->logits(processor_->image_processor()({ image }));
@@ -167,7 +167,7 @@ private:
 class ForegroundSegmenter final : public Pipeline<ImageSegmentation> {
 public:
     explicit ForegroundSegmenter(ModelContext & context) : foreground_(context) {}
-    std::vector<Output> run_batch(const std::vector<Image> & inputs, const Options &) override {
+    std::vector<Output> run_all(const std::vector<Image> & inputs, const Options &) override {
         std::vector<Output> out;
         for (const auto & image : inputs) out.push_back({ { "", std::nullopt, foreground_(image) } });
         return out;
@@ -180,7 +180,7 @@ private:
 class BackgroundRemover final : public Pipeline<BackgroundRemoval> {
 public:
     explicit BackgroundRemover(ModelContext & context) : foreground_(context) {}
-    std::vector<Image> run_batch(const std::vector<Image> & inputs, const Options &) override {
+    std::vector<Image> run_all(const std::vector<Image> & inputs, const Options &) override {
         std::vector<Image> out;
         for (const auto & image : inputs) {
             const Image mask = foreground_(image), rgb = to_rgb(image);

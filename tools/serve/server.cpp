@@ -48,6 +48,8 @@ template <class F> std::optional<ApiError> guarded(F && f) {
         return std::nullopt;
     } catch (const ApiError & e) {
         return e;
+    } catch (const Cancelled &) {
+        throw;
     } catch (const nlohmann::json::exception & e) {
         return ApiError(400, std::string("a field of the request has the wrong type: ") + e.what());
     } catch (const Error & e) {

@@ -30,6 +30,7 @@ typedef struct tfcpp_model    tfcpp_model;
 typedef struct tfcpp_pipeline tfcpp_pipeline;
 typedef struct tfcpp_stream   tfcpp_stream;
 typedef struct tfcpp_result   tfcpp_result;
+typedef struct tfcpp_stop     tfcpp_stop;
 
 typedef struct {
     const void * data;
@@ -61,8 +62,15 @@ TFCPP_API void           tfcpp_model_free(tfcpp_model * model); /**< pipelines k
 
 /** `options`: {"dtype", "subfolder", "graph_dtypes", "providers": [{"name", "options"}], "config", "intra_op_threads", "parts": {"<name>": path}} */
 TFCPP_API tfcpp_pipeline * tfcpp_pipeline_new(tfcpp_runtime * runtime, const tfcpp_model * model, const char * task, const char * options);
-/** `inputs` is a JSON array, and so is the result. In both, {"$file": path} can stand for an image (JPEG, PNG) or an audio (WAV, MP3, FLAC). */
-TFCPP_API tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user);
+/** Ends runs early. A request can come from any thread, before, during or after a run, and more than once. It stays requested: every run
+ *  that has it ends, so use a new one for a run that must not. The pipeline can be used again.
+ *  Who made it frees it, once, when no more requests can come. It does not have to wait for the run. */
+TFCPP_API tfcpp_stop * tfcpp_stop_new(void);
+TFCPP_API void         tfcpp_stop_request(tfcpp_stop * stop);
+TFCPP_API void         tfcpp_stop_free(tfcpp_stop * stop);
+/** `inputs` is a JSON array, and so is the result. In both, {"$file": path} can stand for an image (JPEG, PNG) or an audio (WAV, MP3, FLAC).
+ *  `stop` can be NULL. After its request, tasks that make text return what they have until then, and others fail. */
+TFCPP_API tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user, tfcpp_stop * stop);
 TFCPP_API void           tfcpp_pipeline_free(tfcpp_pipeline * pipeline);
 
 /** Voice activity detection in audio that is still coming. A stream can outlive its pipeline. */

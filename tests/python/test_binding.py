@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 import transformers_cpp
-from transformers_cpp import Error, Model, Runtime, _values, pipeline
+from transformers_cpp import Cancelled, Error, Model, Runtime, Stop, _values, pipeline
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 IDS = [27, 29, 24, 13, 18, 19, 20, 12]  # as natively
@@ -103,10 +103,33 @@ def test_text_as_it_is_made(generate):
     assert generate("w1 w2 w3", max_new_tokens=8)["ids"] == IDS  # still works
 
 
+def test_stop(generate):
+    stop = Stop()
+    results = generate(["w1 w2 w3"] * 2, max_new_tokens=28, stop=stop, on_text=lambda text, index: stop.request())
+    assert [(r["finish_reason"], r["ids"]) for r in results] == [("cancelled", IDS[:1])] * 2
+    assert stop.requested
+    assert generate("w1 w2 w3", max_new_tokens=8, stop=stop)["ids"] == []  # it stays requested
+    assert generate("w1 w2 w3", max_new_tokens=8, stop=Stop())["ids"] == IDS
+
+
+def test_stop_without_text(runtime, tmp_path):
+    (tmp_path / "onnx").mkdir()
+    shutil.copy(FIXTURES / "generation/growing.onnx", tmp_path / "onnx/model.onnx")
+    (tmp_path / "config.json").write_text(json.dumps({"model_type": "bert", "architectures": ["BertModel"]}))
+    vocabulary = {f"w{i}": i for i in range(32)}
+    (tmp_path / "tokenizer.json").write_text(json.dumps({"added_tokens": [], "pre_tokenizer": {"type": "WhitespaceSplit"}, "model": {"type": "WordLevel", "unk_token": "w0", "vocab": vocabulary}}))
+    (tmp_path / "tokenizer_config.json").write_text(json.dumps({"pad_token": "w0"}))
+    stop = Stop()
+    stop.request()
+    with pytest.raises(Cancelled):
+        pipeline("feature-extraction", tmp_path, runtime=runtime)("w1", stop=stop)
+
+
 def run(model, code):
     start = """
-import sys, threading, time, _thread
+import signal, sys, threading, time, _thread
 from transformers_cpp import Runtime, pipeline
+signal.signal(signal.SIGINT, signal.default_int_handler)  # tests that run in the background would ignore it
 generate = pipeline("text-generation", sys.argv[1], runtime=Runtime("ort", sys.argv[2] or None))
 """
     return subprocess.run([sys.executable, "-c", start + code, model.path, os.environ.get("TFCPP_ORT_LIBRARY", "")], capture_output=True, text=True, timeout=60)
@@ -125,6 +148,19 @@ print("done")
 """)  # fmt: skip
     assert (done.returncode, done.stdout.strip()) == (0, "done"), done.stderr
     assert "ignored" not in done.stderr
+
+
+def test_ctrl_c_before_there_is_text(model):
+    done = run(model, """
+many = ["w1 w2 w3"] * 100000
+threading.Timer(0.3, lambda: signal.raise_signal(signal.SIGINT)).start()
+begin = time.monotonic()
+try:
+    generate(many, max_new_tokens=28)
+except KeyboardInterrupt:
+    print("done" if time.monotonic() - begin < 5 else "late")
+""")  # fmt: skip
+    assert (done.returncode, done.stdout.strip()) == (0, "done"), done.stderr
 
 
 def test_exit_while_a_thread_runs(model):

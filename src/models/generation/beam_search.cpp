@@ -55,7 +55,13 @@ Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prom
 
     std::vector<Beam>   running{ { prompt } }, done;
     std::vector<double> blocks;
-    Tensor              logits = decoder.begin(cache, { prompt }, limit, context);
+    const auto          text   = [&](const Beam & b, FinishReason finish) { return Generated{ { b.ids.begin() + static_cast<std::ptrdiff_t>(prompt.size()), b.ids.end() }, finish }; };
+    Tensor              logits;
+    try {
+        logits = decoder.begin(cache, { prompt }, limit, context);
+    } catch (const Cancelled &) {
+        return text(running[0], FinishReason::cancelled);
+    }
     for (;;) {
         const auto        size = static_cast<size_t>(logits.shape()[1]);
         std::vector<Next> best; // a heap, with the worst on top
@@ -112,10 +118,14 @@ Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prom
         for (const auto & b : next) ids.push_back(b.ids.back());
         decoder.select(cache, from);
         running = std::move(next);
-        logits  = decoder.step(cache, ids);
+        try {
+            logits = decoder.step(cache, ids);
+        } catch (const Cancelled &) {
+            return text(running[0], FinishReason::cancelled); // the best one so far
+        }
     }
     if (done.empty()) throw Error("no token is allowed"); // all had a probability of 0
-    return { { done[0].ids.begin() + static_cast<std::ptrdiff_t>(prompt.size()), done[0].ids.end() }, done[0].finish };
+    return text(done[0], done[0].finish);
 }
 
 } // namespace transformers::generation

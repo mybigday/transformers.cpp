@@ -5,7 +5,7 @@
 >>> transcribe("/recordings/one.wav", language="en")["text"]
 """
 
-from ._library import Error
-from ._pipelines import Model, Pipeline, Runtime, SpeechStream, pipeline
+from ._library import Cancelled, Error
+from ._pipelines import Model, Pipeline, Runtime, SpeechStream, Stop, pipeline
 
-__all__ = ["Error", "Model", "Pipeline", "Runtime", "SpeechStream", "pipeline"]
+__all__ = ["Cancelled", "Error", "Model", "Pipeline", "Runtime", "SpeechStream", "Stop", "pipeline"]

@@ -66,6 +66,17 @@ test('text as it is made', async () => {
   assert.deepEqual((await generate('w1 w2 w3', options)).ids, IDS) // still works
 })
 
+test('a signal ends the runs that it has', async () => {
+  const controller = new AbortController()
+  const { signal } = controller
+  const on_text = () => controller.abort() // the run goes on until it gets there
+  const runs = [1, 2, 3].map(() => generate(Array(5000).fill('w1 w2 w3'), { max_new_tokens: 28, signal, on_text }))
+  const [first, ...waiting] = await Promise.allSettled(runs)
+  assert.equal(first.value.at(-1).finish_reason, 'cancelled')
+  for (const { reason } of waiting) assert.equal(reason.name, 'AbortError') // they had not begun
+  assert.deepEqual((await generate('w1 w2 w3', options)).ids, IDS)
+})
+
 test('errors', async () => {
   assert.throws(() => runtime.registerProvider('Nope', '/nope/libnope.so'), /nope/)
   await assert.rejects(model.pipeline('no-task'), /unknown task 'no-task'/)

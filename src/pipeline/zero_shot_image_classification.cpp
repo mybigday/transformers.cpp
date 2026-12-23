@@ -13,7 +13,7 @@ public:
     explicit ZeroShotImageClassifier(ModelContext & context)
         : tokenizer_(context.tokenizer()), processor_(context.processor()), model_(context.load<ZeroShotImageClassificationModel>()) {}
 
-    std::vector<Output> run_batch(const std::vector<Image> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Image> & inputs, const Options & options) override {
         const ValueMap      tokens = encode_batch(*tokenizer_, sentences(options.labels, options.hypothesis_template), model_->text_length());
         std::vector<Output> out;
         for (const auto & image : inputs) {

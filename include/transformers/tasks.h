@@ -3,6 +3,7 @@
 #include "transformers/generation.h"
 #include "transformers/processor.h"
 #include "transformers/response_parser.h"
+#include "transformers/stop.h"
 #include "transformers/tokenizer.h"
 
 #include <functional>
@@ -30,6 +31,7 @@ struct FeatureExtraction {
     struct Options {
         Pooling pooling   = Pooling::none; ///< without effect on a model that does it itself, and has one vector for a text
         bool    normalize = false; ///< to unit length
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = Tensor; ///< float32 [size], or [tokens, size] without pooling
 };
@@ -58,6 +60,7 @@ struct TokenClassification {
         Aggregation              aggregation   = Aggregation::none;
         std::vector<std::string> ignore_labels = { "O" };
         size_t                   stride        = 64; ///< text that is too long for the model is split, with so many tokens in both parts
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Entity>; ///< in the order of the text
 };
@@ -76,6 +79,7 @@ struct QuestionAnswering {
         bool   align_to_words    = true;  ///< answers begin and end with a word
         size_t max_length        = 384;   ///< a longer context is split into parts of so many tokens, with the question
         size_t stride            = 128;   ///< how many of them are also in the next part
+        StopToken stop; ///< ends the run early (stop.h)
     };
     struct Answer {
         std::string text;
@@ -93,6 +97,7 @@ struct FillMask {
     struct Options {
         size_t                   top_k = 5;
         std::vector<std::string> targets; ///< the only words to choose from; empty: all. The first token of each counts
+        StopToken stop; ///< ends the run early (stop.h)
     };
     struct Candidate {
         int64_t     id;
@@ -112,6 +117,7 @@ struct ZeroShotClassification {
         std::vector<std::string> labels;
         std::string              hypothesis_template = "This example is {}.";
         bool                     multi_label         = false; ///< each label is right or wrong by itself
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Label>; ///< best first
 };
@@ -122,6 +128,7 @@ struct TextClassification {
     using Input = TextInput;
     struct Options {
         size_t top_k = 1; ///< 0: all labels
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Label>; ///< best first
 };
@@ -307,6 +314,7 @@ struct VoiceActivityDetection {
         double min_silence_duration = 0.1;   ///< shorter ones do not end a segment
         double max_speech_duration  = 30;    ///< longer ones are divided
         double speech_pad           = 0.03;  ///< added on both sides, but never into the next segment
+        StopToken stop; ///< ends the run early (stop.h)
     };
     struct Output {
         std::vector<Segment> segments;
@@ -361,6 +369,7 @@ struct AudioClassification {
     struct Options {
         size_t top_k       = 5;     ///< 0: all labels
         bool   multi_label = false; ///< each label has a score of its own, else they add up to 1
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Label>; ///< best first
 };
@@ -372,6 +381,7 @@ struct ZeroShotAudioClassification {
     struct Options {
         std::vector<std::string> labels;
         std::string              hypothesis_template = "This is a sound of {}.";
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Label>; ///< best first
 };
@@ -403,7 +413,9 @@ struct Decision {
         /// {"state": ..., "questions": {"<name>": {"type": ..., "instructions": ..., "criteria": ...}}}
         static Input from_json(const std::string & request);
     };
-    struct Options {};
+    struct Options {
+        StopToken stop; ///< ends the run early (stop.h)
+    };
     struct Answer {
         std::string         name;
         Type                type = Type::choice;
@@ -453,6 +465,7 @@ struct ImageClassification {
     using Input = Image;
     struct Options {
         size_t top_k = 5; ///< 0: all labels
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Label>; ///< best first
 };
@@ -464,6 +477,7 @@ struct ZeroShotImageClassification {
     struct Options {
         std::vector<std::string> labels;
         std::string              hypothesis_template = "This is a photo of {}.";
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Label>; ///< best first
 };
@@ -474,6 +488,7 @@ struct ImageFeatureExtraction {
     using Input = Image;
     struct Options {
         bool pool = false; ///< one vector for the image, for models that make one
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = Tensor; ///< float32 [size] with pool, otherwise what the model makes, such as [patches, size]
 };
@@ -495,6 +510,7 @@ struct ObjectDetection {
     using Input = Image;
     struct Options {
         float threshold = 0.5f; ///< of the scores
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Detection>; ///< best first
 };
@@ -507,6 +523,7 @@ struct ZeroShotObjectDetection {
         std::vector<std::string> labels; ///< what to look for, such as "a red car"
         float                    threshold = 0.1f;
         size_t                   top_k     = 0; ///< 0: all
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Detection>; ///< best first
 };
@@ -536,6 +553,7 @@ struct ImageSegmentation {
         float                    overlap_mask_area_threshold = 0.5f; ///< how much of an object must be left where others cover it
         std::vector<std::string> labels_to_fuse;                     ///< that become one segment, such as "sky"
         /// @}
+        StopToken stop; ///< ends the run early (stop.h)
     };
     using Output = std::vector<Segment>;
 };
@@ -544,7 +562,9 @@ struct BackgroundRemoval {
     static constexpr const char * name = "background-removal";
 
     using Input = Image;
-    struct Options {};
+    struct Options {
+        StopToken stop; ///< ends the run early (stop.h)
+    };
     using Output = Image; ///< with an alpha channel, which is 0 where the background is
 };
 
@@ -552,7 +572,9 @@ struct DepthEstimation {
     static constexpr const char * name = "depth-estimation";
 
     using Input = Image;
-    struct Options {};
+    struct Options {
+        StopToken stop; ///< ends the run early (stop.h)
+    };
     struct Output {
         Tensor depth; ///< float32 [height, width] of the image, in the unit of the model
         Image  image; ///< the same in grey: 0 for the lowest number and 255 for the highest one
@@ -563,7 +585,9 @@ struct ImageToImage {
     static constexpr const char * name = "image-to-image";
 
     using Input = Image;
-    struct Options {};
+    struct Options {
+        StopToken stop; ///< ends the run early (stop.h)
+    };
     using Output = Image;
 };
 

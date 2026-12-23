@@ -17,7 +17,8 @@ chat({"messages": messages, "add_generation_prompt": True}, max_new_tokens=64, o
 - A list of inputs gives a list of outputs, and a list of messages is one chat.
 - An image is a path, a Pillow image, or a `uint8` array with the shape (height, width) or (height, width, channels). An audio is a path, or `{"data": samples, "sampling_rate": rate}`. Paths can be JPEG, PNG, WAV, MP3 and FLAC files. Where a string can also be text, such as in a chat, use a `pathlib.Path` for a file.
 - Options have the names of `transformers`. Outputs have the same form as [in JavaScript](javascript.md), with NumPy arrays for tensors, images and audio.
-- `on_text` gets text as it is made, and ends the output early by returning `False`. For a list of inputs it also gets the index of the input. Ctrl+C ends the output as well.
+- `on_text` gets text as it is made, and ends the output early by returning `False`. For a list of inputs it also gets the index of the input. Ctrl+C ends a run of any task.
+- `stop=Stop()` lets another thread end the run with `request()`, also while the model reads a long prompt. Tasks that make text return what they have until then, and others raise `Cancelled`.
 - Other threads run while a model runs. They can share a pipeline: its calls run one after another.
 - A model or a pipeline is freed when nothing refers to it any more. `close()`, or `with`, does it at once.
 

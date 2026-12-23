@@ -36,6 +36,10 @@ if(TFCPP_PIPELINES)
     target_link_libraries(test_pipeline PRIVATE transformers-pipelines)
     add_test(NAME pipeline COMMAND test_pipeline)
 
+    tfcpp_test(test_stop)
+    target_link_libraries(test_stop PRIVATE transformers-pipelines)
+    add_test(NAME stop COMMAND test_stop)
+
     tfcpp_test(test_tflite)
     target_link_libraries(test_tflite PRIVATE transformers-pipelines)
     add_test(NAME tflite COMMAND test_tflite)

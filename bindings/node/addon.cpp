@@ -136,7 +136,8 @@ struct Text {
 
 // What one run() shares with JavaScript
 struct Run {
-    std::atomic<bool>        stopped{ false };
+    std::atomic<bool>        stopped{ false }; // no more text
+    std::unique_ptr<tfcpp_stop, decltype(&tfcpp_stop_free)> stop{ tfcpp_stop_new(), tfcpp_stop_free };
     Napi::ThreadSafeFunction on_text; // empty without a callback
 };
 
@@ -169,7 +170,10 @@ Napi::Value run_pipeline(const Napi::CallbackInfo & info) {
     if (streams) call->on_text = Napi::ThreadSafeFunction::New(env, info[4].As<Napi::Function>(), "transformers.cpp text", 0, 1);
 
     auto out = Napi::Object::New(env);
-    out.Set("stop", Napi::Function::New(env, [call](const Napi::CallbackInfo &) { call->stopped = true; }));
+    out.Set("stop", Napi::Function::New(env, [call](const Napi::CallbackInfo &) {
+        call->stopped = true;
+        tfcpp_stop_request(call->stop.get());
+    }));
     out.Set("promise", run<tfcpp_result>(
                            env,
                            [pipe, call, streams, data = std::move(data), inputs = text_of(info[1]), options = text_of(info[2])] {
@@ -183,7 +187,7 @@ Napi::Value run_pipeline(const Napi::CallbackInfo & info) {
                                tfcpp_result * result;
                                {
                                    std::lock_guard<std::mutex> lock(pipe->busy);
-                                   result = tfcpp_pipeline_run(pipe->value, inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), on_text, call.get());
+                                   result = tfcpp_pipeline_run(pipe->value, inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), on_text, call.get(), call->stop.get());
                                }
                                if (streams) {
                                    give(*call, new Text{ 0, "", true });

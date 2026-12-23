@@ -313,6 +313,20 @@ void DecoderCache::State::select(const std::vector<size_t> & sequences) {
     batch = sequences.size();
 }
 
+bool DecoderCache::State::undo() {
+    // Others get new memory in each run, which is only used after that. In place, a run adds to keys and values.
+    const bool whole = std::all_of(layout.entries.begin(), layout.entries.end(), [&](const Entry & e) {
+        return !e.in_place || e.kind == Kind::shared || (e.kind == Kind::fixed && static_cast<size_t>(e.shape[e.axis]) >= layout.capacity);
+    });
+    if (!whole || length == 0) return false;
+    for (size_t b = 0; b < batch; ++b) {
+        ids[b].resize(length);
+        mask[b].resize(length);
+        counts[b] = std::count(mask[b].begin(), mask[b].end(), 1);
+    }
+    return true;
+}
+
 bool DecoderCache::State::has_states() const {
     return std::any_of(layout.entries.begin(), layout.entries.end(), [](const Entry & e) { return e.kind == Kind::state; });
 }

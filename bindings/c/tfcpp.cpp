@@ -2,6 +2,7 @@
 
 #include "../common/pipelines.h"
 #include "transformers/error.h"
+#include "transformers/stop.h"
 #ifdef TFCPP_BACKEND_LITERT
 #    include "transformers/litert.h"
 #endif
@@ -32,6 +33,9 @@ struct tfcpp_pipeline {
 };
 struct tfcpp_stream {
     std::unique_ptr<VoiceActivityDetection::Stream> stream;
+};
+struct tfcpp_stop {
+    StopSource source;
 };
 struct tfcpp_result {
     std::string                       text;
@@ -162,14 +166,22 @@ tfcpp_pipeline * tfcpp_pipeline_new(tfcpp_runtime * runtime, const tfcpp_model *
         return new tfcpp_pipeline{ bindings::make_pipeline(task, model->source, runtime->backend, o, std::move(parts)) };
     });
 }
-tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user) {
+tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user, tfcpp_stop * stop) {
+    const StopToken token = stop ? stop->source.token() : StopToken(); // here, as it can be freed soon
     return guarded([&] {
+        const StopScope scope(token);
         auto  result = std::make_unique<tfcpp_result>();
         Bytes bytes(*result, data, count, on_text, user);
         result->text = dump(pipeline->pipeline->run(Ordered::parse(inputs), parse(options), bytes));
         return result.release();
     });
 }
+tfcpp_stop * tfcpp_stop_new(void) {
+    return guarded([] { return new tfcpp_stop; });
+}
+void tfcpp_stop_request(tfcpp_stop * stop) { stop->source.request(); }
+void tfcpp_stop_free(tfcpp_stop * stop) { delete stop; }
+
 void tfcpp_pipeline_free(tfcpp_pipeline * pipeline) { delete pipeline; }
 
 tfcpp_stream * tfcpp_stream_new(tfcpp_pipeline * pipeline, int sampling_rate, const char * options) {

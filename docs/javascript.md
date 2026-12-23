@@ -14,7 +14,7 @@ const { text } = await transcribe({ $file: '/recordings/one.wav' }, { language: 
 - `open()` takes a path. The package does not download models.
 - An audio can be `{ data, sampling_rate }` or `{ $file: path }` with a WAV, MP3 or FLAC file, and an image `{ data, width, height }` or `{ $file: path }` with a JPEG or PNG file. Files are decoded on the thread that runs the model.
 - A chat with tools is `{ messages, tools, add_generation_prompt: true }`. `model.chatText()` returns the text that the model gets for it.
-- `signal`, of an `AbortController`, ends the output early. The result is what was made until then.
+- `signal`, of an `AbortController`, ends the run early, also while the model reads a long prompt. Tasks that make text return what they have until then, and others reject with the reason of the signal. It is not there on the Web, where a page can use `on_text` for text.
 - Calls of one pipeline run one after another.
 - `providers` has the names that ONNX Runtime knows, such as `'CoreML'` or `{ name: 'QNN', options: { backend_path: 'libQnnHtp.so' } }`. `runtime.registerProvider('QNNExecutionProvider', 'libonnxruntime_providers_qnn.so')` loads one that is a library of its own, as in C++ `Backend::register_provider()`.
 - For `phonemize`, which is a function in C++, pass `phonemes: { '<text>': '<phonemes>' }` with an entry for each text that the model asks for.

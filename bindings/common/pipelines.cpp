@@ -285,7 +285,7 @@ json to_json(const DepthEstimation::Output & d, Objects & objects) { return { { 
 json to_json(const DocumentQuestionAnswering::Output & d, Objects &) { return { { "answer", d.answer } }; }
 json to_json(const Text2TextGeneration::Output & r, Objects &) { return { { "text", r.text } }; }
 
-const char * finish_name(FinishReason reason) { return reason == FinishReason::length ? "length" : "stop"; }
+const char * finish_name(FinishReason reason) { return reason == FinishReason::length ? "length" : reason == FinishReason::cancelled ? "cancelled" : "stop"; }
 
 json to_json(const TextGeneration::Output & r, Objects &) {
     json out{ { "text", r.text }, { "ids", r.ids }, { "prompt_tokens", r.prompt_tokens }, { "finish_reason", finish_name(r.finish) } };

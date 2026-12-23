@@ -110,7 +110,7 @@ struct Shout {
     using Output = std::string;
 };
 struct Impl final : Pipeline<Shout> {
-    std::vector<std::string> run_batch(const std::vector<std::string> & in, const Shout::Options &) override {
+    std::vector<std::string> run_all(const std::vector<std::string> & in, const Shout::Options &) override {
         std::vector<std::string> out;
         for (const auto & s : in) out.push_back(s + "!");
         return out;
@@ -122,7 +122,7 @@ public:
 };
 
 struct Always final : Pipeline<TextClassification> {
-    std::vector<Output> run_batch(const std::vector<Input> & in, const Options &) override { return std::vector<Output>(in.size(), Output{ { "mine", 1 } }); }
+    std::vector<Output> run_all(const std::vector<Input> & in, const Options &) override { return std::vector<Output>(in.size(), Output{ { "mine", 1 } }); }
 };
 
 } // namespace

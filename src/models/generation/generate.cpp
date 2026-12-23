@@ -33,6 +33,7 @@ size_t generation::length_limit(const Decoder & decoder, const std::vector<int64
 
 std::vector<Generated> generate(const Decoder & decoder, const std::vector<std::vector<int64_t>> & prompts, const GenerationOptions & options, const OnToken & on_token,
                                 std::shared_ptr<const Tokenizer> tokenizer, DecoderCache * cache, const ValueMap & context) {
+    const StopScope scope(options.stop);
     if (cache && prompts.size() > 1) throw Error("a cache is for one text at a time");
     DecoderCache own(false);
     if (!cache) cache = &own;
@@ -62,7 +63,7 @@ std::vector<Generated> generate(const Decoder & decoder, const std::vector<std::
             { i, prompt, prompt.size(), limit, generation::make_processors(options, { prompt, eos, tokenizer }, limit), generation::Sampler(options, seed, i) });
     }
 
-    for (auto & [key, group] : groups) {
+    const auto run = [&](std::vector<Sequence> & group) {
         const size_t most = decoder.max_batch() ? decoder.max_batch() : group.size();
         for (size_t from = 0; from < group.size(); from += most) {
             Sequence *   sequences = group.data() + from;
@@ -104,6 +105,15 @@ std::vector<Generated> generate(const Decoder & decoder, const std::vector<std::
                     next[b] = id;
                 }
                 if (left > 0) logits = decoder.step(*cache, next);
+            }
+        }
+    };
+    try {
+        for (auto & [key, group] : groups) run(group);
+    } catch (const Cancelled &) {
+        for (auto & [key, group] : groups) {
+            for (const auto & s : group) {
+                if (!s.done) out[s.index].finish = FinishReason::cancelled;
             }
         }
     }

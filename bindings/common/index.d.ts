@@ -29,7 +29,7 @@ export interface PipelineOptions {
 export interface RunOptions {
   /** Gets text as it is made; false ends it. */
   on_text?: (text: string, input: number) => boolean | void
-  /** Ends the output early. What is there until then is the result. Not on the Web. */
+  /** Ends the run early, whatever it does. Tasks that make text return what they have until then; others reject with the reason. Not on the Web. */
   signal?: AbortSignal
   /** Those of transformers, such as top_k and max_new_tokens */
   [option: string]: unknown

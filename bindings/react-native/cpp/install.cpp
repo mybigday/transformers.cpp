@@ -125,7 +125,8 @@ jsi::Value result_value(jsi::Runtime & rt, tfcpp_result * result) {
 
 // Of a run, for the thread that it is on
 struct Run {
-    std::atomic<bool>        stopped{ false };
+    std::atomic<bool>        stopped{ false }; // no more text
+    std::unique_ptr<tfcpp_stop, decltype(&tfcpp_stop_free)> stop{ tfcpp_stop_new(), tfcpp_stop_free };
     std::weak_ptr<Callbacks> callbacks;
     int                      on_text = 0;
 };
@@ -228,11 +229,12 @@ void install(jsi::Runtime & runtime, std::shared_ptr<react::CallInvoker> invoker
                 std::vector<tfcpp_bytes> bytes;
                 for (const auto & d : *data) bytes.push_back({ d.data(), d.size() });
                 const std::lock_guard<std::mutex> lock(*busy);
-                return tfcpp_pipeline_run(value.get(), inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), give_text, run.get());
+                return tfcpp_pipeline_run(value.get(), inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), give_text, run.get(), run->stop.get());
             },
             result_value, run->on_text);
         return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "stop"), 0, [run](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
             run->stopped = true;
+            tfcpp_stop_request(run->stop.get());
             return jsi::Value::undefined();
         });
     });

@@ -27,7 +27,7 @@ class Recognizer : public Pipeline<Task> {
 public:
     explicit Recognizer(ModelContext & context) : processor_(context.processor()), tokenizer_(context.tokenizer()) {}
 
-    std::vector<Output> run_batch(const std::vector<Audio> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Audio> & inputs, const Options & options) override {
         std::vector<Output> out;
         for (size_t i = 0; i < inputs.size(); ++i) {
             Text text(options, i);
@@ -74,7 +74,7 @@ private:
 
         Decoding                decoding(*tokenizer_, space_);
         std::vector<TimedToken> tokens;
-        for (const auto & w : parts) {
+        const auto hear = [&](const Window & w) {
             const size_t frames = stream->encode(features_of(extract, silence ? longer : audio, w));
             // Without the length of a frame, the frames are evenly distributed over the audio.
             const double length   = frame_ ? static_cast<double>(frame_) : static_cast<double>(w.end - w.begin) / static_cast<double>(std::max<size_t>(1, frames));
@@ -88,7 +88,15 @@ private:
                 for (size_t i = before; i < tokens.size(); ++i) added += decoding.step(tokens[i].id);
                 text.add(added);
             }
-            if (text.cancelled()) break;
+        };
+        try {
+            for (const auto & w : parts) {
+                if (text.cancelled()) break;
+                throw_if_stopped();
+                hear(w);
+            }
+        } catch (const Cancelled &) {
+            out.finish = FinishReason::cancelled;
         }
         text.add(decoding.finish());
         out.language = stream->language();
@@ -131,19 +139,28 @@ private:
                                                                 : std::vector<Window>{ { 0, samples, 0, samples } };
         std::vector<Part>       parts;
         std::vector<TimedToken> timed;
+        bool                    stopped = false;
         for (const auto & w : parted) {
             const auto seconds = [&](size_t n) { return static_cast<double>(n) / rate; };
             Decoding   decoding(*tokenizer_);
             bool       first = !chunks && w.begin; // of a later part
             // The text of chunks is certain only when they are joined.
-            auto tokens = stream->generate(features_of(extract, audio, w, { false }), w.end - w.begin, [&](const std::vector<int64_t> & ids) {
+            const auto on_tokens = [&](const std::vector<int64_t> & ids) {
                 std::string added;
                 for (const int64_t id : ids) added += decoding.step(id);
                 if (chunks || added.empty()) return true;
                 if (first) added = (has_spaces(stream->language(), text.so_far()) ? " " : "") + trim_left(added);
                 first = false;
                 return text.add(added);
-            });
+            };
+            std::vector<SpeechSeq2SeqModel::Token> tokens;
+            try {
+                throw_if_stopped();
+                tokens = stream->generate(features_of(extract, audio, w, { false }), w.end - w.begin, on_tokens);
+            } catch (const Cancelled &) {
+                stopped = true;
+                break;
+            }
             if (!chunks) text.add(decoding.finish());
             if (word_times) {
                 for (const auto & t : tokens) timed.push_back({ t.id, seconds(w.begin) + t.start, seconds(w.begin) + t.end });
@@ -154,7 +171,7 @@ private:
             parts.push_back({ std::move(tokens), seconds(w.end - w.begin), seconds(w.keep_begin - w.begin), seconds(w.end - w.keep_end) });
             if (text.cancelled()) break;
         }
-        out.finish   = stream->finish();
+        out.finish   = stopped ? FinishReason::cancelled : stream->finish();
         out.language = stream->language();
 
         if (word_times) {

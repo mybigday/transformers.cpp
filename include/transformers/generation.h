@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include "transformers/stop.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -91,6 +92,7 @@ struct GenerationOptions {
     /// @}
 
     std::optional<std::vector<int64_t>> eos_token_id; ///< any of these ends the text
+    StopToken                           stop;         ///< ends the run early (stop.h)
 
     static GenerationOptions from_json(const nlohmann::json & generation_config);
 

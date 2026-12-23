@@ -15,7 +15,7 @@ class ExtractiveAnswerer final : public Pipeline<QuestionAnswering> {
 public:
     explicit ExtractiveAnswerer(ModelContext & context) : tokenizer_(context.tokenizer()), model_(context.load<QuestionAnsweringModel>()) {}
 
-    std::vector<Output> run_batch(const std::vector<Input> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Input> & inputs, const Options & options) override {
         if (options.top_k == 0 || options.max_answer_length == 0) throw Error("top_k and max_answer_length must be at least 1");
         EncodeOptions encode;
         encode.offsets               = true;

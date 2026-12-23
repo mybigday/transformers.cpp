@@ -9,6 +9,7 @@
 #include "onnx/rewrites/linear_attention_fusion.h"
 #include "onnx/rewrites/matmul_accuracy_level.h"
 #include "transformers/error.h"
+#include "transformers/stop.h"
 #include "utils/string.h"
 
 #define ORT_API_MANUAL_INIT
@@ -92,6 +93,23 @@ template <typename F> auto guarded(const char * what, F && f) -> decltype(f()) {
     } catch (const Ort::Exception & e) {
         throw Error(std::string(what) + ": " + e.what());
     }
+}
+
+// Runs `f`, which uses `options`, so that the current StopToken ends it.
+template <typename F> void stoppable(Ort::RunOptions & options, F && f) {
+    const StopToken stop = current_stop();
+    throw_if_stopped();
+    // It would print an error for each stop. Errors are thrown anyway.
+    if (stop.possible()) options.SetRunLogSeverityLevel(ORT_LOGGING_LEVEL_FATAL);
+    try {
+        const StopCallback end(stop, [&] { options.SetTerminate(); });
+        f();
+    } catch (const Ort::Exception &) {
+        options.UnsetTerminate();
+        if (stop.requested()) throw Cancelled();
+        throw;
+    }
+    if (stop.requested()) options.UnsetTerminate(); // it was too late for this run
 }
 
 DType to_dtype(ONNXTensorElementDataType type) {
@@ -209,7 +227,7 @@ public:
                 binding_.BindOutput(o.name.c_str(), o.place);
                 made = true;
             }
-            session_->Run(options_, binding_);
+            stoppable(options_, [&] { session_->Run(options_, binding_); });
             if (!made) return;
             auto values = binding_.GetOutputValues(); // in the order in which they were bound first
             if (values.size() != outputs_.size()) throw Error("ONNX Runtime did not return all outputs");
@@ -329,8 +347,11 @@ public:
             }
 
             std::vector<OrtValue *> raw(out_names.size(), nullptr);
-            Ort::ThrowOnError(Ort::GetApi().Run(*session_, nullptr, in_names.data(), in_values.data(), in_values.size(),
-                                                out_names.data(), out_names.size(), raw.data()));
+            Ort::RunOptions         options;
+            stoppable(options, [&] {
+                Ort::ThrowOnError(Ort::GetApi().Run(*session_, options, in_names.data(), in_values.data(), in_values.size(),
+                                                    out_names.data(), out_names.size(), raw.data()));
+            });
             std::vector<Ort::Value> owned;
             owned.reserve(raw.size());
             for (OrtValue * v : raw) owned.emplace_back(v);

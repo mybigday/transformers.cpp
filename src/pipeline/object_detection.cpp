@@ -25,7 +25,7 @@ class ObjectDetector final : public Pipeline<ObjectDetection> {
 public:
     explicit ObjectDetector(ModelContext & context) : processor_(context.processor()), model_(context.load<ObjectDetectionModel>()), labels_(context.config()) {}
 
-    std::vector<Output> run_batch(const std::vector<Image> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Image> & inputs, const Options & options) override {
         const auto &        processor = processor_->image_processor();
         std::vector<Output> out;
         for (const auto & image : inputs) out.push_back(detections(model_->detect(processor({ image }), options.threshold), labels_, image, processor));
@@ -43,7 +43,7 @@ public:
     explicit ZeroShotObjectDetector(ModelContext & context)
         : tokenizer_(context.tokenizer()), processor_(context.processor()), model_(context.load<ZeroShotObjectDetectionModel>()) {}
 
-    std::vector<Output> run_batch(const std::vector<Image> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Image> & inputs, const Options & options) override {
         if (options.labels.empty()) throw Error("zero-shot-object-detection needs labels to look for");
         const auto &        processor = processor_->image_processor();
         std::vector<Output> out;

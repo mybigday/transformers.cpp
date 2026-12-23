@@ -11,7 +11,7 @@ class ImageFeatures final : public Pipeline<ImageFeatureExtraction> {
 public:
     explicit ImageFeatures(ModelContext & context) : processor_(context.processor()), model_(context.load<ImageModel>()) {}
 
-    std::vector<Tensor> run_batch(const std::vector<Image> & inputs, const Options & options) override {
+    std::vector<Tensor> run_all(const std::vector<Image> & inputs, const Options & options) override {
         std::vector<Tensor> out;
         for (const auto & image : inputs) {
             const auto     features = model_->features(processor_->image_processor()({ image }));

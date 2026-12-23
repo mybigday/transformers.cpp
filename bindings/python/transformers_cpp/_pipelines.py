@@ -6,15 +6,16 @@ import atexit
 import json
 import os
 import signal
+import socket
 import threading
 import weakref
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, Union
 
 import numpy as np
 
-from ._library import OnText, call, find_runtime, function, last_error
+from ._library import Cancelled, OnText, call, find_runtime, function, last_error
 from ._values import bytes_of, dump, pack, pack_options, text_of, unpack
 
 PathOrString = Union[str, "os.PathLike[str]"]
@@ -47,25 +48,71 @@ def _is_chat(value):
     return len(value) > 0 and isinstance(value[0], Mapping) and "role" in value[0]
 
 
+class _Run:
+    """A call of the library that can be ended"""
+
+    def __init__(self):
+        self.handle = call("stop_new")
+        self.requested = False
+
+    def stop(self):
+        self.requested = True
+        function("stop_request")(self.handle)
+
+
+class Stop:
+    """Ends calls from another thread: request() ends every call that has this as `stop`, now or later."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._runs: set[_Run] = set()
+        self._requested = False
+
+    @property
+    def requested(self) -> bool:
+        return self._requested
+
+    def request(self) -> None:
+        with self._lock:
+            self._requested = True
+            for run in self._runs:
+                run.stop()
+
+    @contextmanager
+    def _ends(self, run):
+        with self._lock:
+            self._runs.add(run)
+            if self._requested:
+                run.stop()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._runs.discard(run)
+
+
 # Python ends threads that still run when it exits, and it must not do so below the library, where on_text is called.
 _runs = threading.Condition()
-_running = 0
+_running: set[_Run] = set()
 _leaving = False
 
 
 @contextmanager
 def _counted():
-    global _running
-    with _runs:
-        if _leaving:
-            raise RuntimeError("Python is about to exit")
-        _running += 1
+    run = _Run()
     try:
-        yield
-    finally:
         with _runs:
-            _running -= 1
-            _runs.notify_all()
+            if _leaving:
+                raise RuntimeError("Python is about to exit")
+            _running.add(run)
+        try:
+            yield run
+        finally:
+            with _runs:
+                _running.discard(run)
+                _runs.notify_all()
+    finally:
+        function("stop_free")(run.handle)
 
 
 @atexit.register
@@ -73,11 +120,40 @@ def _leave():
     global _leaving
     with _runs:
         _leaving = True
-        _runs.wait_for(lambda: _running == 0)
+        for run in _running:
+            run.stop()
+        _runs.wait_for(lambda: not _running)
 
 
 @contextmanager
-def _interrupts(failed):
+def _at_once(run):
+    """Ends `run` at Ctrl+C. Python calls the handler only when the library calls on_text or is done, but it writes to a socket at once."""
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        writer.setblocking(False)
+        before = signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+        if before != -1:  # of an event loop, which needs it
+            signal.set_wakeup_fd(before)
+            yield
+            return
+
+        def wait():
+            while numbers := reader.recv(64):
+                if signal.SIGINT in numbers:
+                    run.stop()
+
+        thread = threading.Thread(target=wait, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            signal.set_wakeup_fd(-1)
+            writer.close()
+            thread.join()
+
+
+@contextmanager
+def _interrupts(failed, run):
     """Puts what the handler of Ctrl+C raises into `failed`. Python calls it as soon as on_text begins, before that can catch anything."""
     handler = signal.getsignal(signal.SIGINT) if threading.current_thread() is threading.main_thread() else None
     if not callable(handler):  # another thread, or the application ignores it
@@ -92,7 +168,9 @@ def _interrupts(failed):
 
     signal.signal(signal.SIGINT, handle)
     try:
-        yield
+        # Another handler may want the run to go on.
+        with _at_once(run) if handler is signal.default_int_handler else nullcontext():
+            yield
     finally:
         signal.signal(signal.SIGINT, handler)
 
@@ -214,11 +292,12 @@ class Pipeline(_Handle):
             super().__init__(call("pipeline_new", r, m, task.encode(), dump(options)), "pipeline_free")
         self.task = task
 
-    def __call__(self, inputs: Any, *, on_text: Callable[..., bool | None] | None = None, **options: Any) -> Any:
+    def __call__(self, inputs: Any, *, on_text: Callable[..., bool | None] | None = None, stop: Stop | None = None, **options: Any) -> Any:
         """Runs the model. A list of inputs gives a list of outputs; a list of messages is one chat.
 
         `on_text(text)` gets text as it is made, and ends the output when it returns False. For a list of inputs it is
-        `on_text(text, index)`. The other options are those of transformers, such as `max_new_tokens` and `top_k`.
+        `on_text(text, index)`. `stop` ends the run from another thread: tasks that make text return what they have until then, and others
+        raise Cancelled. The other options are those of transformers, such as `max_new_tokens` and `top_k`.
         """
         batch = isinstance(inputs, (list, tuple)) and not _is_chat(inputs)
         data: list[np.ndarray] = []
@@ -240,15 +319,15 @@ class Pipeline(_Handle):
                 return 0
 
         with self._use() as handle:
-            with _counted(), _interrupts(failed):
-                result = function("pipeline_run")(handle, given, packed, bytes_of(data), len(data), OnText(guarded), None)
+            with _counted() as run, stop._ends(run) if stop else nullcontext(), _interrupts(failed, run):
+                result = function("pipeline_run")(handle, given, packed, bytes_of(data), len(data), OnText(guarded), None, run.handle)
                 error = None if result else last_error()
             if failed:
                 if result:
                     function("result_free")(result)
                 raise failed[0]
             if not result:
-                raise error
+                raise Cancelled(str(error)) if stop and stop.requested else error
             results = unpack(result)
         return results if batch else results[0]
 

@@ -27,7 +27,7 @@ class TextGenerator final : public Pipeline<TextGeneration> {
 public:
     explicit TextGenerator(ModelContext & context) : tokenizer_(context.tokenizer()), model_(context.load<CausalLanguageModel>()), defaults_(with_end_token(model_->defaults(), *tokenizer_)), chats_(context, tokenizer_) {}
 
-    std::vector<Output> run_batch(const std::vector<Prompt> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Prompt> & inputs, const Options & options) override {
         std::vector<std::vector<int64_t>> prompts;
         std::vector<std::optional<Chat>>  chats;
         for (const auto & input : inputs) {
