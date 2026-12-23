@@ -16,4 +16,7 @@ std::set<std::string> context_files(const Blob & model);
 // one to a string.
 std::string embed_contexts(const Blob & model, const std::function<void(const std::string & file, std::string & out)> & append);
 
+// Gives these files other names in the graph.
+std::string rename_contexts(const Blob & model, const std::function<std::string(const std::string & file)> & name_of);
+
 } // namespace transformers::onnx

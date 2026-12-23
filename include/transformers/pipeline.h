@@ -69,7 +69,7 @@ struct LoadOptions {
     std::map<std::string, std::string> graph_dtypes;
 
     /// Other models that this one needs and does not come with, such as { "codec", ... } for OuteTTS: what makes sound of
-    /// the codes that it chooses.
+    /// the codes that it chooses. Not needed when the model has the codec as its graph "codec_decode".
     std::map<std::string, ModelSourcePtr> parts;
 };
 

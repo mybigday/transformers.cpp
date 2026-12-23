@@ -225,6 +225,9 @@ void test_contexts() {
     CHECK(onnx::context_files(*blob_of(whole)).empty());
     CHECK(whole.find(open_file(FIXTURES "/context.bin")->text()) != std::string::npos && whole.find("context.bin") == std::string::npos && whole.find("QNN") != std::string::npos);
     CHECK(onnx::embed_contexts(*blob_of(whole), append) == whole);
+    const auto renamed = onnx::rename_contexts(*model, [](const std::string & name) { return name + ".new"; });
+    CHECK(onnx::context_files(*blob_of(renamed)) == std::set<std::string>{ "./context.bin.new" } && renamed.find("QNN") != std::string::npos);
+    CHECK(onnx::rename_contexts(*blob_of(whole), [](const std::string &) { return "x"; }) == whole);
 
     std::mt19937      random(2);
     const std::string good = model->text();
@@ -234,6 +237,7 @@ void test_contexts() {
         try {
             onnx::context_files(*blob_of(bad));
             onnx::embed_contexts(*blob_of(bad), [](const std::string &, std::string & out) { out += "x"; });
+            onnx::rename_contexts(*blob_of(bad), [](const std::string &) { return "x"; });
         } catch (const Error &) {
         }
     }

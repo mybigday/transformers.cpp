@@ -150,6 +150,10 @@ struct SessionOptions {
     /// Replace parts of the graph by operators of the runtime that do the same faster, where all `providers` have these.
     /// False keeps the graph as it is, for comparisons.
     bool fuse_operators = true;
+
+    /// A directory for what a provider has compiled before and wants to open as a file, as QNN does. When the model is a GTUF file,
+    /// it is written there once, and stays there. Without a directory it is loaded from memory, which takes several times its size.
+    std::filesystem::path context_dir;
 };
 
 enum class Place { cpu, device }; ///< device: where the runtime makes the output, which can be the CPU too

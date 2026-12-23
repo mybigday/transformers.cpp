@@ -8,6 +8,7 @@
 #include "transformers/optimize.h"
 #include "transformers/ort.h"
 
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -118,6 +119,40 @@ void check_optimized(Backend & backend, const std::filesystem::path & dir) {
     }
 }
 
+// What was compiled is written into a file when the provider would not find one.
+void check_context_dir(Backend & backend, const ModelSource & dir, const ModelSource & packed, const fs::path & tmp) {
+    SessionOptions options;
+    options.context_dir = tmp / fs::u8path("\xe6\xa8\xa1") / "contexts"; // which is not there yet
+    const auto load     = [&](const ModelSource & source) { CHECK_ERROR(backend.load(source, "context.onnx", options), "EPContext"); };
+    const auto files    = [&] {
+        std::vector<fs::path> out;
+        if (fs::exists(options.context_dir)) {
+            for (const auto & entry : fs::directory_iterator(options.context_dir)) out.push_back(entry.path());
+        }
+        return out;
+    };
+    load(dir);
+    CHECK(files().empty()); // it is next to the graph already
+    load(packed);
+    CHECK(files().size() == 1);
+    const fs::path    file = files().at(0);
+    const std::string all  = dir.get("context.bin")->text();
+    CHECK(open_file(file)->text() == all);
+
+    const auto old = fs::last_write_time(file) - std::chrono::hours(1);
+    fs::last_write_time(file, old);
+    load(packed);
+    CHECK(files().size() == 1 && fs::last_write_time(file) == old); // not written again
+    for (const std::string & broken : { std::string(), all.substr(1), std::string(all.size(), '\0') }) {
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << broken;
+        load(packed);
+        CHECK(files().size() == 1 && open_file(file)->text() == all);
+    }
+    std::ofstream(tmp / "no directory") << "x";
+    options.context_dir = tmp / "no directory";
+    CHECK_ERROR(backend.load(packed, "context.onnx", options), "cannot write a file of the model into");
+}
+
 } // namespace
 
 int main() {
@@ -147,6 +182,7 @@ int main() {
     }
     // Compiled for a provider that is not here. ONNX Runtime says so only after it has read the whole graph.
     for (const ModelSource * source : std::initializer_list<const ModelSource *>{ dir.get(), packed.get(), &memory }) CHECK_ERROR(backend->load(*source, "context.onnx"), "EPContext");
+    check_context_dir(*backend, *dir, *packed, tmp.path);
     for (const ModelSource * source : std::initializer_list<const ModelSource *>{ dir.get(), packed.get(), &memory }) {
         const auto   session = backend->load(*source, "scales.onnx");
         const auto & info    = session->input_info("a");

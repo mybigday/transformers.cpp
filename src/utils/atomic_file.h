@@ -11,6 +11,9 @@
 
 namespace transformers {
 
+// Waits until a file is on the disk.
+void sync_file(const std::filesystem::path & path);
+
 // Writes next to `target` and renames at the end, so that nobody sees a partial file.
 class AtomicFile {
 public:
@@ -41,9 +44,11 @@ public:
         while (position_ < position) write(zeros, static_cast<size_t>(std::min<uint64_t>(sizeof zeros, position - position_)));
     }
 
-    void commit() {
+    // `sync`: a computer that loses power later cannot leave a file that looks complete and is not.
+    void commit(bool sync = false) {
         out_.close();
         if (!out_) throw Error("cannot write " + temp_.u8string());
+        if (sync) sync_file(temp_);
         std::filesystem::rename(temp_, target_);
         committed_ = true;
     }

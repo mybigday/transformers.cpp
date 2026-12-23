@@ -2,11 +2,11 @@
 
 #include "models/common/tflite_graph.h"
 #include "onnx/external_data.h"
+#include "source/blob_samples.h"
 #include "source/graph_formats.h"
 #include "source/tflite_dtypes.h"
 #include "transformers/error.h"
 #include "transformers/registry.h"
-#include "utils/hash.h"
 #include "utils/json.h"
 #include "utils/string.h"
 
@@ -24,24 +24,10 @@ const std::pair<const char *, const char *> kSuffixes[] = {
     { "q1", "_q1" },         { "q1f16", "_q1f16" },
 };
 
-// The size of a file, and all of it or samples from the start to the end. Other weights differ nearly everywhere.
-void add_file(const Blob & file, Hash & hash) {
-    constexpr uint64_t kSamples = 64, kSample = 4096;
-    const uint64_t     size = file.size();
-    hash.add(&size, sizeof size);
-    std::vector<uint8_t> bytes(static_cast<size_t>(std::min(size, kSample)));
-    if (bytes.empty()) return;
-    const uint64_t last = size - bytes.size(), count = std::min(kSamples, last / kSample + 2);
-    for (uint64_t i = 0; i < count; ++i) {
-        file.read(last / (count - 1) * i + last % (count - 1) * i / (count - 1), bytes.data(), bytes.size());
-        hash.add(bytes.data(), bytes.size());
-    }
-}
-
 // A graph, and the files that have its weights
 void add_graph(const ModelSource & source, const std::string & file, Hash & hash) {
     const BlobPtr graph = source.get(file);
-    add_file(*graph, hash);
+    add_samples(*graph, hash);
     if (!ends_with(file, ".onnx")) return;
     std::set<std::string> locations;
     try {
@@ -50,7 +36,7 @@ void add_graph(const ModelSource & source, const std::string & file, Hash & hash
         return; // the backend can read it, so it is no reason to fail
     }
     for (const auto & location : locations) {
-        if (const auto data = source.find(onnx::data_name(file, location))) add_file(*data, hash);
+        if (const auto data = source.find(onnx::data_name(file, location))) add_samples(*data, hash);
     }
 }
 
@@ -201,12 +187,23 @@ ModelContext ModelContext::part(const std::string & name) const {
     options.session   = options_.session;
     options.dtype     = dtype_of(name);
     ModelContext out(it->second, backend_, options, registry_);
-    if (!options_.graph_dtypes.count(name)) {
-        const std::string & dtype = options.dtype;
-        const auto suffix = std::find_if(std::begin(kSuffixes), std::end(kSuffixes), [&](const auto & s) { return s.first == dtype; });
-        if (suffix == std::end(kSuffixes) || !it->second->contains((options.subfolder.empty() ? "" : options.subfolder + "/") + "model" + suffix->second + backend_->graph_extension())) out.options_.dtype.clear();
-    }
+    if (!options_.graph_dtypes.count(name) && !out.has_dtype("model", options.dtype)) out.options_.dtype.clear();
     return out;
+}
+
+std::shared_ptr<Model> ModelContext::part_or_graph(const std::string & name, const std::string & stem) {
+    if (const auto it = options_.parts.find(name); it != options_.parts.end() && it->second) return part(name).model({ { "model", "model" } });
+    const std::string base = options_.subfolder.empty() ? stem : options_.subfolder + "/" + stem;
+    if (!has_graph(stem)) throw Error("the model needs another one: set '" + name + "' in LoadOptions::parts, or add its graph to this model as '" + base + backend_->graph_extension() + "'");
+    ModelContext own(source_, backend_, options_, registry_);
+    if (!options_.graph_dtypes.count(stem) && !has_dtype(stem, options_.dtype)) own.options_.dtype.clear();
+    return own.model({ { "model", stem } });
+}
+
+bool ModelContext::has_dtype(const std::string & stem, const std::string & dtype) const {
+    if (other_names(stem).count(dtype)) return true;
+    const std::string base = (options_.subfolder.empty() ? "" : options_.subfolder + "/") + stem;
+    return std::any_of(std::begin(kSuffixes), std::end(kSuffixes), [&](const auto & s) { return s.first == dtype && source_->contains(base + s.second + backend_->graph_extension()); });
 }
 
 std::map<std::string, std::string> ModelContext::other_names(const std::string & stem) const {
@@ -233,11 +230,7 @@ std::shared_ptr<Model> ModelContext::model(const std::map<std::string, std::stri
         sessions[name] = session;
         add_graph(*source_, file, hash);
     }
-    std::string identity;
-    for (const uint64_t half : hash.key()) {
-        for (int bits = 60; bits >= 0; bits -= 4) identity += "0123456789abcdef"[(half >> bits) & 15];
-    }
-    return std::make_shared<Model>(std::move(sessions), std::move(identity));
+    return std::make_shared<Model>(std::move(sessions), hash.text());
 }
 
 } // namespace transformers
