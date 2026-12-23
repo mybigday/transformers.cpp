@@ -15,6 +15,8 @@ Pod::Spec.new do |s|
   s.vendored_frameworks = 'bindings/react-native/ios/TransformersCpp.xcframework' # by ios/build.sh
   s.pod_target_xcconfig = { 'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20' }
   s.dependency 'onnxruntime-c', '>= 1.31.0'
-  s.libraries = 'z' # for CoreML in ONNX Runtime, whose pod does not name it
+  # ONNX Runtime needs these, but its pod does not name them.
+  s.libraries = 'z', 'sqlite3'
+  s.frameworks = 'Network'
   install_modules_dependencies(s)
 end
