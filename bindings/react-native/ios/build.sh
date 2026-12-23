@@ -1,5 +1,6 @@
 #!/bin/sh
 # Makes TransformersCpp.xcframework: the C interface and everything below it as one static library per platform. Needs Xcode and CMake.
+# It cannot be libtransformers-cpp.a: that is what CocoaPods makes of the pod.
 set -e
 cd "$(dirname "$0")"
 root=$(cd ../../.. && pwd)
@@ -11,8 +12,8 @@ build() { # name, system, sdk, architectures, first version
     cmake -S "$root" -B "$work/$1" -G Xcode -DCMAKE_SYSTEM_NAME="$2" -DCMAKE_OSX_SYSROOT="$3" -DCMAKE_OSX_ARCHITECTURES="$4" -DCMAKE_OSX_DEPLOYMENT_TARGET="$5" \
         -DTFCPP_BUILD_TOOLS=OFF -DTFCPP_BUILD_TESTS=OFF -DTFCPP_GRAMMAR=OFF -DTFCPP_PINYIN=OFF -DTFCPP_PHONEMIS=OFF -DTFCPP_BINDING_C=ON -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
     cmake --build "$work/$1" --config Release --target tfcpp-c
-    find "$work/$1" -name '*.a' -path '*Release*' -print0 | xargs -0 libtool -static -o "$work/$1/libtransformers-cpp.a"
-    libraries="$libraries -library $work/$1/libtransformers-cpp.a -headers $root/bindings/c"
+    find "$work/$1" -name '*.a' -path '*Release*' -print0 | xargs -0 libtool -static -o "$work/$1/libtfcpp-all.a"
+    libraries="$libraries -library $work/$1/libtfcpp-all.a -headers $root/bindings/c"
 }
 build ios iOS iphoneos arm64 15.1
 build ios-simulator iOS iphonesimulator "arm64;x86_64" 15.1
