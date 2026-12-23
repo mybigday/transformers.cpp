@@ -97,6 +97,11 @@ Napi::Value open_runtime(const Napi::CallbackInfo & info) {
 }
 Napi::Value runtime_version(const Napi::CallbackInfo & info) { return Napi::String::New(info.Env(), tfcpp_runtime_version(held<Runtime>(info[0])->value)); }
 
+Napi::Value register_provider(const Napi::CallbackInfo & info) {
+    if (!tfcpp_runtime_register_provider(held<Runtime>(info[0])->value, text_of(info[1]).c_str(), text_of(info[2]).c_str())) throw Napi::Error::New(info.Env(), tfcpp_error());
+    return info.Env().Undefined();
+}
+
 // openModel(path) -> promise
 Napi::Value open_model(const Napi::CallbackInfo & info) {
     return run<tfcpp_model>(
@@ -230,7 +235,7 @@ template <class T> Napi::Value release(const Napi::CallbackInfo & info) {
 
 Napi::Object init(Napi::Env env, Napi::Object exports) {
     const std::pair<const char *, Napi::Value (*)(const Napi::CallbackInfo &)> functions[] = {
-        { "openRuntime", open_runtime }, { "runtimeVersion", runtime_version }, { "openModel", open_model }, { "modelFiles", model_files }, { "modelText", model_text }, { "chatText", model_chat_text },
+        { "openRuntime", open_runtime }, { "runtimeVersion", runtime_version }, { "registerProvider", register_provider }, { "openModel", open_model }, { "modelFiles", model_files }, { "modelText", model_text }, { "chatText", model_chat_text },
         { "makePipeline", make_pipeline }, { "run", run_pipeline }, { "openStream", open_stream }, { "pushStream", push_stream }, { "setStream", set_stream },
         { "releaseModel", release<Model> }, { "releasePipeline", release<Pipeline> }, { "releaseStream", release<Stream> },
     };

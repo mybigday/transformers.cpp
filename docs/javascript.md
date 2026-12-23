@@ -16,7 +16,7 @@ const { text } = await transcribe({ $file: '/recordings/one.wav' }, { language: 
 - A chat with tools is `{ messages, tools, add_generation_prompt: true }`. `model.chatText()` returns the text that the model gets for it.
 - `signal`, of an `AbortController`, ends the output early. The result is what was made until then.
 - Calls of one pipeline run one after another.
-- `providers` has the names that ONNX Runtime knows, such as `'CoreML'` or `{ name: 'QNN', options: { backend_path: 'libQnnHtp.so' } }`. Libraries of providers that the app registered with ONNX Runtime work too.
+- `providers` has the names that ONNX Runtime knows, such as `'CoreML'` or `{ name: 'QNN', options: { backend_path: 'libQnnHtp.so' } }`. `runtime.registerProvider('QNNExecutionProvider', 'libonnxruntime_providers_qnn.so')` loads one that is a library of its own, as in C++ `Backend::register_provider()`.
 - For `phonemize`, which is a function in C++, pass `phonemes: { '<text>': '<phonemes>' }` with an entry for each text that the model asks for.
 
 [index.d.ts](../bindings/common/index.d.ts) has all types.

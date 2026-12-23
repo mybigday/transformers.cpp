@@ -130,6 +130,9 @@ tfcpp_runtime * tfcpp_runtime_of_ort(const void * ort_api_base) {
 }
 
 const char * tfcpp_runtime_version(const tfcpp_runtime * runtime) { return runtime->version.c_str(); }
+int          tfcpp_runtime_register_provider(tfcpp_runtime * runtime, const char * name, const char * library) {
+    return guarded([&] { return runtime->backend->register_provider(name, std::filesystem::u8path(library)), 1; });
+}
 void         tfcpp_runtime_free(tfcpp_runtime * runtime) { delete runtime; }
 
 tfcpp_model * tfcpp_model_open(const char * path) {

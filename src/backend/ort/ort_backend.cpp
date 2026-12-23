@@ -9,6 +9,7 @@
 #include "onnx/rewrites/linear_attention_fusion.h"
 #include "onnx/rewrites/matmul_accuracy_level.h"
 #include "transformers/error.h"
+#include "utils/string.h"
 
 #define ORT_API_MANUAL_INIT
 #include "onnxruntime_cxx_api.h"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <set>
 #include <unordered_map>
@@ -421,6 +423,20 @@ public:
         });
     }
 
+    void register_provider(const std::string & name, const fs::path & library) override {
+        static std::mutex                      mutex;
+        static std::map<std::string, fs::path> known;
+        static std::shared_ptr<Ort::Env>       keep; // as ONNX Runtime forgets the libraries with its last environment
+        const std::lock_guard<std::mutex>      lock(mutex);
+        if (const auto it = known.find(name); it != known.end()) {
+            if (it->second == library) return;
+            throw Error("the provider '" + name + "' is registered already, from " + it->second.u8string());
+        }
+        env_->RegisterExecutionProviderLibrary(name.c_str(), library.native());
+        known.emplace(name, library);
+        keep = env_;
+    }
+
 private:
     // Libraries that the application registered with ONNX Runtime come first. Then those that the runtime was built with, of which
     // two cannot be named in the usual way.
@@ -431,8 +447,11 @@ private:
             if (name == ep.name || name == ep.name + "ExecutionProvider") devices.push_back(device);
         }
         if (!devices.empty()) {
-            // Several devices of one provider are alternatives: the most specialized one is what it is for.
-            const auto rank = [](const Ort::ConstEpDevice & d) { return d.Device().Type() == OrtHardwareDeviceType_NPU ? 0 : d.Device().Type() == OrtHardwareDeviceType_GPU ? 1 : 2; };
+            // Several devices of one provider are alternatives. The options of QNN say which one; else the most specialized one is what it is for.
+            const auto option = [&](const char * key) { const auto it = ep.options.find(key); return it == ep.options.end() ? std::string() : lowercase_ascii(it->second); };
+            const std::string backend = option("backend_type") + option("backend_path");
+            const auto        wanted  = backend.find("gpu") != std::string::npos ? OrtHardwareDeviceType_GPU : backend.find("cpu") != std::string::npos ? OrtHardwareDeviceType_CPU : OrtHardwareDeviceType_NPU;
+            const auto rank = [&](const Ort::ConstEpDevice & d) { return d.Device().Type() == wanted ? 0 : d.Device().Type() == OrtHardwareDeviceType_NPU ? 1 : d.Device().Type() == OrtHardwareDeviceType_GPU ? 2 : 3; };
             devices = { *std::min_element(devices.begin(), devices.end(), [&](const auto & a, const auto & b) { return rank(a) < rank(b); }) };
             const std::unordered_map<std::string, std::string> options(ep.options.begin(), ep.options.end());
             so.AppendExecutionProvider_V2(*env_, devices, options);

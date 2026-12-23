@@ -15,7 +15,7 @@ const load = () => {
     })
   const later = (name) => (...args) => promised((done) => module[name](...args, done))
   const functions = {}
-  for (const name of ['openRuntime', 'runtimeVersion', 'modelFiles', 'modelText', 'openStream', 'setStream', 'releaseModel', 'releasePipeline', 'releaseStream']) functions[name] = module[name]
+  for (const name of ['openRuntime', 'runtimeVersion', 'registerProvider', 'modelFiles', 'modelText', 'openStream', 'setStream', 'releaseModel', 'releasePipeline', 'releaseStream']) functions[name] = module[name]
   return {
     ...functions,
     openModel: later('openModel'),

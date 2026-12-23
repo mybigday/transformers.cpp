@@ -47,6 +47,8 @@ TFCPP_API tfcpp_runtime * tfcpp_runtime_open(const char * name, const char * lib
 /** ONNX Runtime that is linked statically: what OrtGetApiBase() returns */
 TFCPP_API tfcpp_runtime * tfcpp_runtime_of_ort(const void * ort_api_base);
 TFCPP_API const char *    tfcpp_runtime_version(const tfcpp_runtime * runtime);
+/** Loads a library with an execution provider, for the whole process. ONNX Runtime wants the name that the library uses, such as "QNNExecutionProvider". */
+TFCPP_API int             tfcpp_runtime_register_provider(tfcpp_runtime * runtime, const char * name, const char * library);
 TFCPP_API void            tfcpp_runtime_free(tfcpp_runtime * runtime);
 
 /** `path` is a GTUF file or a repo directory, in UTF-8. The files must not change while the model is in use. */

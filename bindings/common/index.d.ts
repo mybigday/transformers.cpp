@@ -69,6 +69,9 @@ export interface Model {
 }
 
 export interface Runtime {
+  version?: string
+  /** Loads a library with an execution provider, by the name that it uses, such as "QNNExecutionProvider". Not on the Web. */
+  registerProvider?(name: string, library: string): void
   /** A GTUF file or a repo directory; on the Web also a URL, a Blob, or the files of a repo by name. */
   open(source: any): Promise<Model>
 }

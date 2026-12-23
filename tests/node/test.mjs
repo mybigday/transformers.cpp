@@ -11,6 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const IDS = [27, 29, 24, 13, 18, 19, 20, 12] // as natively
 const options = { max_new_tokens: 8 }
 let dir
+let runtime
 let model
 let generate
 
@@ -23,7 +24,8 @@ before(async () => {
   json('config.json', { model_type: 'gpt2', architectures: ['GPT2LMHeadModel'], max_position_embeddings: 32 })
   json('tokenizer.json', { added_tokens: [], pre_tokenizer: { type: 'WhitespaceSplit' }, model: { type: 'WordLevel', unk_token: 'w0', vocab } })
   json('tokenizer_config.json', { chat_template: '{% for m in messages %}{{ m.content }}{% endfor %}{% for t in tools or [] %} {{ t.name }}{% endfor %}{% if add_generation_prompt %} w3{% endif %}' })
-  model = await (await binding.createRuntime({ library: process.env.TFCPP_ORT_LIBRARY })).open(dir)
+  runtime = await binding.createRuntime({ library: process.env.TFCPP_ORT_LIBRARY })
+  model = await runtime.open(dir)
   generate = await model.pipeline('text-generation', { providers: ['CPU'], intra_op_threads: 1 })
 })
 after(async () => {
@@ -65,6 +67,7 @@ test('text as it is made', async () => {
 })
 
 test('errors', async () => {
+  assert.throws(() => runtime.registerProvider('Nope', '/nope/libnope.so'), /nope/)
   await assert.rejects(model.pipeline('no-task'), /unknown task 'no-task'/)
   await assert.rejects(model.pipeline('text-generation', { providers: ['Nope'] }), /Nope/)
   await assert.rejects(generate('w1', { max_new_tokens: 'x' }), /number/)

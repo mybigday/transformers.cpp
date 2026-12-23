@@ -4,7 +4,12 @@
 
 #include "tfcpp.h"
 
+#ifdef __ANDROID__
+#    include <dlfcn.h>
+#endif
+
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -136,6 +141,22 @@ int give_text(void * user, size_t input, const char * text) {
     return 1;
 }
 
+#ifdef __ANDROID__
+// The Hexagon NPU gets its libraries (libQnnHtpV*Skel.so) from the directories in ADSP_LIBRARY_PATH. They are next to this library, but
+// other modules replace the variable, so this has to be done before each session.
+void add_skel_directory() {
+    Dl_info info;
+    if (!dladdr(reinterpret_cast<void *>(&add_skel_directory), &info) || !info.dli_fname) return;
+    std::string  directory = info.dli_fname;
+    const size_t slash     = directory.rfind('/');
+    if (slash == std::string::npos) return;
+    directory.resize(slash);
+    const char *      set  = std::getenv("ADSP_LIBRARY_PATH");
+    const std::string list = set ? set : "";
+    if ((";" + list + ";").find(";" + directory + ";") == std::string::npos) setenv("ADSP_LIBRARY_PATH", (list.empty() ? directory : list + ";" + directory).c_str(), 1);
+}
+#endif
+
 } // namespace
 
 void install(jsi::Runtime & runtime, std::shared_ptr<react::CallInvoker> invoker, const void * ort_api_base) {
@@ -156,6 +177,11 @@ void install(jsi::Runtime & runtime, std::shared_ptr<react::CallInvoker> invoker
     });
     add("runtimeVersion", 1, [](jsi::Runtime & rt, const jsi::Value * a) -> jsi::Value { return jsi::String::createFromUtf8(rt, tfcpp_runtime_version(handle<Runtime>(rt, a[0]).value.get())); });
 
+    add("registerProvider", 3, [](jsi::Runtime & rt, const jsi::Value * a) {
+        if (!tfcpp_runtime_register_provider(handle<Runtime>(rt, a[0]).value.get(), text_of(rt, a[1]).c_str(), text_of(rt, a[2]).c_str())) fail(rt);
+        return jsi::Value::undefined();
+    });
+
     add("openModel", 2, [callbacks](jsi::Runtime & rt, const jsi::Value * a) {
         start<tfcpp_model>(callbacks, callbacks->add(rt, a[1]), [path = text_of(rt, a[0])] { return tfcpp_model_open(path.c_str()); }, wrap<Model, tfcpp_model>);
         return jsi::Value::undefined();
@@ -175,6 +201,9 @@ void install(jsi::Runtime & runtime, std::shared_ptr<react::CallInvoker> invoker
 
     // makePipeline(runtime, model, task, options, done)
     add("makePipeline", 5, [callbacks](jsi::Runtime & rt, const jsi::Value * a) {
+#ifdef __ANDROID__
+        add_skel_directory();
+#endif
         auto host  = handle<Runtime>(rt, a[0]).value;
         auto model = handle<Model>(rt, a[1]).value;
         start<tfcpp_pipeline>(

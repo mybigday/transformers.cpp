@@ -112,6 +112,7 @@ function makePipeline(native, handle) {
  */
 exports.makeRuntime = (native, runtime) => ({
   version: native.runtimeVersion(runtime),
+  registerProvider: (name, library) => native.registerProvider(runtime, name, library),
   async open(path) {
     const handle = await native.openModel(path)
     return {
