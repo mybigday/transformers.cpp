@@ -25,6 +25,7 @@
     "react-native.config.js", "transformers-cpp.podspec", "!**/build"
   ],
   "scripts": {
+    "build:web": "bindings/web/build.sh",
     "build:node": "cmake-js build -d bindings/node --out bindings/node/build",
     "test:node": "node --test tests/node/test.mjs"
   },
