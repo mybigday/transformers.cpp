@@ -216,7 +216,12 @@ private:
             const size_t       total    = std::min((samples + model_.hop_ - 1) / model_.hop_, std::max(model_.frames_, static_cast<size_t>(mel.shape()[2])));
             for (size_t seek = 0; seek < total;) {
                 const Tensor window = columns(mel, seek, model_.frames_);
-                if (window.data() != model_.encoded_.data()) model_.graphs_.encode(window);
+                try {
+                    if (window.data() != model_.encoded_.data()) model_.graphs_.encode(window);
+                } catch (const Cancelled &) { // what the windows before had is still good
+                    finish_ = FinishReason::cancelled;
+                    break;
+                }
                 model_.encoded_ = window;
 
                 const size_t         end = std::min(seek + model_.frames_, total);
@@ -254,7 +259,13 @@ private:
                 }
                 if (used == ids.size() && finish_ != FinishReason::cancelled && !give()) finish_ = FinishReason::cancelled;
 
-                const std::vector<double> ends   = words ? align(ids, (end - seek) / model_.stride_) : std::vector<double>();
+                std::vector<double> ends;
+                try {
+                    if (words) ends = align(ids, (end - seek) / model_.stride_);
+                } catch (const Cancelled &) { // words without a time
+                    finish_ = FinishReason::cancelled;
+                    break;
+                }
                 const double              offset = static_cast<double>(seek / model_.stride_) * kTimestampStep;
                 for (size_t i = 0; i < used; ++i) {
                     Token t;

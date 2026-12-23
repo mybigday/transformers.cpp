@@ -9,6 +9,18 @@ namespace transformers {
 // With the end token of the tokenizer when the model does not name one.
 GenerationOptions with_end_token(GenerationOptions options, const Tokenizer & tokenizer);
 
+// What `make` returns, or an output that says that it was stopped before there was any text.
+template <class F> auto until_stopped(F && make) -> decltype(make()) {
+    try {
+        throw_if_stopped();
+        return make();
+    } catch (const Cancelled &) {
+        decltype(make()) out;
+        out.finish = FinishReason::cancelled;
+        return out;
+    }
+}
+
 // Writes one text about what the encoder has read. `on_text` can be empty.
 Text2TextGeneration::Output generate_text(const ConditionalGenerationModel & model, const std::shared_ptr<const Tokenizer> & tokenizer, std::vector<int64_t> prompt, const GenerationOptions & options, ValueMap context,
                                           const std::function<bool(const std::string & text)> & on_text);

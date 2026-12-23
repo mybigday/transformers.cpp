@@ -1,6 +1,7 @@
 #include "backend/web/js_objects.h"
 
 #include "transformers/error.h"
+#include "transformers/stop.h"
 
 #include <emscripten.h>
 
@@ -146,6 +147,7 @@ public:
     const std::vector<ValueInfo> & outputs() const override { return outputs_; }
 
     ValueMap run(const ValueMap & feeds, const std::vector<std::string> & wanted) override {
+        throw_if_stopped(); // a graph that runs cannot be ended
         json                                 request = { { "feeds", json::object() }, { "wanted", wanted } };
         std::vector<std::unique_ptr<Handle>> ids; // until the run is over
         for (const auto & [name, value] : feeds) {

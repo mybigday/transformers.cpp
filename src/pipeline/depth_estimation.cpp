@@ -13,7 +13,7 @@ class DepthEstimator final : public Pipeline<DepthEstimation> {
 public:
     explicit DepthEstimator(ModelContext & context) : processor_(context.processor()), model_(context.load<DepthEstimationModel>()) {}
 
-    std::vector<Output> run_batch(const std::vector<Image> & inputs, const Options &) override {
+    std::vector<Output> run_all(const std::vector<Image> & inputs, const Options &) override {
         std::vector<Output> out;
         for (const auto & image : inputs) {
             const Tensor small = model_->depth(processor_->image_processor()({ image }));

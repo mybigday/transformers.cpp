@@ -11,7 +11,7 @@ class ImageToImageGenerator final : public Pipeline<ImageToImage> {
 public:
     explicit ImageToImageGenerator(ModelContext & context) : processor_(context.processor()), model_(context.load<ImageToImageModel>()) {}
 
-    std::vector<Image> run_batch(const std::vector<Image> & inputs, const Options &) override {
+    std::vector<Image> run_all(const std::vector<Image> & inputs, const Options &) override {
         std::vector<Image> out;
         for (const auto & image : inputs) {
             const ValueMap values = processor_->image_processor()({ image });

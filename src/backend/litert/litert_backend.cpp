@@ -4,6 +4,7 @@
 #include "tflite/external_weights.h"
 #include "tflite/operators.h"
 #include "transformers/error.h"
+#include "transformers/stop.h"
 #include "utils/string.h"
 
 #include "litert/c/litert_common.h"
@@ -51,7 +52,7 @@ struct Api {
     X(GetPerTensorQuantization) X(CreateCompiledModel) X(DestroyCompiledModel) X(CompiledModelResizeInputTensorNonStrict)                   \
     X(GetCompiledModelInputBufferRequirements) X(GetCompiledModelOutputBufferRequirements)                                         \
     X(GetCompiledModelOutputTensorLayouts) X(RunCompiledModel) X(CreateTensorBufferFromHostMemory)                                 \
-    X(CreateManagedTensorBufferFromRequirements) X(LockTensorBuffer) X(UnlockTensorBuffer) X(DestroyTensorBuffer) X(ClearTensorBuffer) \
+    X(SetCompiledModelCancellationFunction) X(CreateManagedTensorBufferFromRequirements) X(LockTensorBuffer) X(UnlockTensorBuffer) X(DestroyTensorBuffer) X(ClearTensorBuffer) \
     X(GetTensorBufferRequirementsBufferSize) X(GetTensorBufferRequirementsSupportedTensorBufferType)         \
     X(CompiledModelGetDelegationMetrics) X(GetNumDelegationMetricsAccelerators) X(GetDelegationMetricsAccelerator)                 \
     X(GetAcceleratorDelegationMetricsHardwareType) X(GetAcceleratorDelegationMetricsDelegatedNodeCount)
@@ -157,6 +158,7 @@ struct Loaded {
     bool                       only_cpu    = true;
     bool                       for_npu     = false; // compiled for one
     std::mutex                 mutex; // a compiled model runs one signature at a time
+    StopToken                  stop;  // of the run
 
     Loaded() = default;
     Loaded(const Loaded &)             = delete;
@@ -285,7 +287,12 @@ public:
         std::vector<LiteRtTensorBuffer> in, out;
         for (size_t i = 0; i < inputs_.size(); ++i) in.push_back(prepare(i));
         for (size_t i = 0; i < outputs_.size(); ++i) out.push_back(prepare(i, shape_of(layouts[i])));
-        check(api.RunCompiledModel(loaded_->compiled, s.index, in.size(), in.data(), out.size(), out.data()),
+        throw_if_stopped();
+        loaded_->stop      = current_stop();
+        const auto status  = api.RunCompiledModel(loaded_->compiled, s.index, in.size(), in.data(), out.size(), out.data());
+        const bool stopped = std::exchange(loaded_->stop, {}).requested();
+        if (status != kLiteRtStatusOk && stopped) throw Cancelled();
+        check(status,
               loaded_->for_npu ? "inference on the NPU failed (its library is missing, or the model is for another chip)" : "inference failed");
 
         for (size_t i = 0; i < outputs_.size(); ++i) {
@@ -717,6 +724,7 @@ private:
         // The runtime would load it, and only fail to run it.
         if (loaded.for_npu && !(accelerators & kLiteRtHwAcceleratorNpu)) throw Error(what + ": it is compiled for an NPU, and needs the provider NPU");
         check(api_->CreateCompiledModel(loaded.environment, loaded.model, loaded.options, &loaded.compiled), what.c_str());
+        check(api_->SetCompiledModelCancellationFunction(loaded.compiled, &loaded, [](void * data) { return static_cast<const Loaded *>(data)->stop.requested(); }), what.c_str());
         // The runtime uses the CPU without a word for what an accelerator cannot do, which can be all of it.
         for (const auto & [kind, name] : { std::pair(kLiteRtHwAcceleratorGpu, "GPU"), std::pair(kLiteRtHwAcceleratorNpu, "NPU") }) {
             if ((accelerators & kind) && !has_part(loaded.compiled, kind)) {

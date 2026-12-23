@@ -14,7 +14,7 @@ class EntailmentClassifier final : public Pipeline<ZeroShotClassification> {
 public:
     explicit EntailmentClassifier(ModelContext & context) : tokenizer_(context.tokenizer()), model_(context.load<SequenceClassificationModel>()), labels_(context.config()) {}
 
-    std::vector<Output> run_batch(const std::vector<std::string> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<std::string> & inputs, const Options & options) override {
         if (options.labels.empty()) throw Error("zero-shot-classification needs labels to choose from");
         if (options.hypothesis_template.find("{}") == std::string::npos) throw Error("the hypothesis_template has no {} for the label");
         EncodeOptions encode;

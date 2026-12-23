@@ -12,6 +12,27 @@
 
 namespace transformers::serve {
 
+StopWhen::StopWhen(IsCancelled cancelled) {
+    if (!cancelled) return;
+    thread_ = std::thread([this, cancelled = std::move(cancelled)] {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!changed_.wait_for(lock, std::chrono::milliseconds(100), [&] { return done_; })) {
+            if (!cancelled()) continue;
+            stop_.request();
+            return;
+        }
+    });
+}
+
+StopWhen::~StopWhen() {
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        done_ = true;
+    }
+    changed_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
 Queue::Turn::Turn(Queue & queue, const IsCancelled & cancelled) : queue_(queue) {
     std::unique_lock<std::mutex> lock(queue_.mutex_);
     queue_.waiting_.push_back(this);
@@ -126,7 +147,7 @@ TextGeneration::Output ServedModel::run(CachedChat & chat, const ImageTextToText
         }
         return true;
     };
-    first.on_token = [&](const TextGeneration::Token & token) { return (begun || begin()) && options.on_token(token); };
+    first.on_token = [&](const TextGeneration::Token & token) { return (begun || begin()) && (!options.on_token || options.on_token(token)); };
     if (options.on_event) {
         first.on_event = [&](size_t i, const ResponseEvent & event) {
             if (begun) return options.on_event(i, event);
@@ -166,7 +187,8 @@ ServedModel::Generated ServedModel::generate(const ImageTextToText::Input & inpu
     std::string    identity = prompt.text; // other images with the same text are no problem for the cache
     if (prompt.chat_options) identity = prompt.chat_options->tools + prompt.chat_options->variables + identity;
     CachedChat & chat = chat_for(identity);
-    options.on_token = [on_token = std::move(options.on_token), &cancelled](const TextGeneration::Token & token) { return !(cancelled && cancelled()) && (!on_token || on_token(token)); };
+    const StopWhen stop(cancelled);
+    options.stop = stop.token();
 
     Generated out;
     try {
@@ -186,7 +208,10 @@ ServedModel::Generated ServedModel::generate(const ImageTextToText::Input & inpu
 Decision::Output ServedModel::decide(const Decision::Input & input, const IsCancelled & cancelled) {
     const Queue::Turn turn(queue_, cancelled);
     if (!decision_) decision_ = make<Decision>();
-    return decision_->run(input);
+    const StopWhen    stop(cancelled);
+    Decision::Options options;
+    options.stop = stop.token();
+    return decision_->run(input, options);
 }
 
 FeatureExtraction::Pooling ServedModel::pooling() const {
@@ -208,11 +233,12 @@ ServedModel::Embeddings ServedModel::embed(const std::vector<std::string> & text
     FeatureExtraction::Options options;
     options.pooling   = pooling();
     options.normalize = true;
+    const StopWhen stop(cancelled);
+    options.stop = stop.token();
 
     Embeddings       out;
     constexpr size_t kBatch = 16;
     for (size_t begin = 0; begin < texts.size(); begin += kBatch) {
-        if (cancelled && cancelled()) throw Cancelled();
         const std::vector<TextInput> batch(texts.begin() + static_cast<std::ptrdiff_t>(begin), texts.begin() + static_cast<std::ptrdiff_t>(std::min(begin + kBatch, texts.size())));
         for (auto & vector : features_->run_batch(batch, options)) out.vectors.push_back(std::move(vector));
         for (const auto & text : batch) {
@@ -232,7 +258,8 @@ ServedModel::Transcribed ServedModel::transcribe(const std::string & file, Autom
     const Queue::Turn turn(queue_, cancelled);
     if (!recognizer_) recognizer_ = make<AutomaticSpeechRecognition>();
     const Audio audio = decode_audio(file, sampling_rate()); // in its turn, as it can be large
-    options.on_text   = [on_text = std::move(options.on_text), &cancelled](size_t input, const std::string & text) { return !(cancelled && cancelled()) && (!on_text || on_text(input, text)); };
+    const StopWhen stop(cancelled);
+    options.stop = stop.token();
     Transcribed out;
     out.output  = recognizer_->run(audio, options);
     out.seconds = static_cast<double>(audio.samples.size()) / audio.sampling_rate;
@@ -247,8 +274,9 @@ void ServedModel::speak(const std::string & text, const std::string & voice, con
     if (!voices_) voices_.emplace(*source_, settings_.voices.get());
     voices_->choose(voice, options);
     if (const auto * phonemizer = phonemizer_for(settings_.phonemizers, language, voice)) options.phonemize = *phonemizer;
+    const StopWhen stop(cancelled);
+    options.stop = stop.token();
     for (const auto & sentences : speech_parts(text)) {
-        if (cancelled && cancelled()) throw Cancelled();
         part(speaker_->run(sentences, options));
     }
 }

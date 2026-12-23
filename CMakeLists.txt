@@ -36,6 +36,7 @@ endif()
 option(TFCPP_BUILD_TESTS "Build the tests" ${TFCPP_TOP_LEVEL})
 
 add_library(transformers STATIC
+    src/core/stop.cpp
     src/core/tensor.cpp
     src/math/block_quantize.cpp
     src/onnx/ep_context.cpp

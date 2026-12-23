@@ -35,7 +35,7 @@ public:
 
     explicit Text2TextGenerator(ModelContext & context) : tokenizer_(context.tokenizer()), model_(context.load<Seq2SeqLanguageModel>()), config_(context.config()) {}
 
-    std::vector<Output> run_batch(const std::vector<std::string> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<std::string> & inputs, const Options & options) override {
         // What the model needs for this task: words before the text, and generation options.
         std::string       prefix   = string_or(config_, "prefix");
         GenerationOptions defaults = model_->defaults();
@@ -64,14 +64,15 @@ public:
         const GenerationOptions all = options.with_defaults(with_end_token(defaults, *tokenizer_));
 
         std::vector<Output> out;
-        for (size_t i = 0; i < inputs.size(); ++i) {
+        const auto          make = [&](size_t i) {
             EncodeOptions encode;
             encode.truncation.max_length = tokenizer_->max_length();
             auto encoding                = tokenizer_->encode(prefix + inputs[i], std::nullopt, encode);
             if (source) replace_language(encoding, *source);
             const auto on_text = [&](const std::string & text) { return options.on_text(i, text); };
-            out.push_back(generate_text(*model_, tokenizer_, { model_->start() }, all, model_->encode(make_batch(*tokenizer_, { std::move(encoding) })), options.on_text ? on_text : std::function<bool(const std::string &)>()));
-        }
+            return generate_text(*model_, tokenizer_, { model_->start() }, all, model_->encode(make_batch(*tokenizer_, { std::move(encoding) })), options.on_text ? on_text : std::function<bool(const std::string &)>());
+        };
+        for (size_t i = 0; i < inputs.size(); ++i) out.push_back(until_stopped([&] { return make(i); }));
         return out;
     }
 

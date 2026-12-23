@@ -15,7 +15,7 @@ class TextFeatures final : public Pipeline<FeatureExtraction> {
 public:
     explicit TextFeatures(ModelContext & context) : tokenizer_(context.tokenizer()), model_(context.load<TextModel>()) {}
 
-    std::vector<Tensor> run_batch(const std::vector<TextInput> & inputs, const Options & options) override {
+    std::vector<Tensor> run_all(const std::vector<TextInput> & inputs, const Options & options) override {
         if (inputs.empty()) return {};
         const ValueMap tokens_batch = encode_batch(*tokenizer_, inputs);
         const Tensor   hidden       = model_->hidden_states(tokens_batch);

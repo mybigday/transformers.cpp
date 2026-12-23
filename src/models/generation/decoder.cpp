@@ -362,12 +362,13 @@ Tensor Decoder::run(DecoderCache & cache, const std::vector<int64_t> & all_ids, 
         most                 = prefill ? std::min(prefill->length, total - from - 1) : std::min(largest, total - from);
         const size_t width_of_step = prefill ? prefill->length : most; // with padding
         const auto columns = static_cast<int64_t>(width_of_step);
-        // For a failure in the middle: the next begin() must not take this cache.
+        throw_if_stopped();
+        // For a failure in the middle: the next begin() must not take this cache. After a stop it can still have what was before.
         struct Guard {
             DecoderCache & cache;
             bool           done = false;
             ~Guard() {
-                if (!done) cache.clear();
+                if (!done && !(current_stop().requested() && cache.state_->undo())) cache.clear();
             }
         } guard{ cache };
 

@@ -12,7 +12,7 @@ auto answer = generate->run(Prompt::chat(R"([{"role": "user", "content": "Hello"
 
 The options are those of `GenerationConfig` in `transformers`, with the same meaning and order ([generation.h](../include/transformers/generation.h)); `generation_config.json` of the model gives the defaults. With `num_beams`, it does beam search.
 
-To make it fast, see [Performance](performance.md).
+To make it fast, see [Performance](performance.md). To end it from another thread, see [Stopping a run](runtimes.md#stopping-a-run).
 
 ## Messages, reasoning and tool calls
 

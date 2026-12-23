@@ -55,7 +55,7 @@ class DecisionMaker final : public Pipeline<Decision> {
 public:
     explicit DecisionMaker(ModelContext & context) : model_(context.load<DecisionModel>()) {}
 
-    std::vector<Output> run_batch(const std::vector<Input> & inputs, const Options &) override {
+    std::vector<Output> run_all(const std::vector<Input> & inputs, const Options &) override {
         std::vector<Output> out;
         for (const auto & input : inputs) {
             if (input.questions.empty()) throw Error("there are no questions");

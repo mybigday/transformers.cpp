@@ -2,6 +2,7 @@
 
 #include "check.h"
 #include "transformers/backend.h"
+#include "transformers/stop.h"
 
 #include <filesystem>
 #include <fstream>
@@ -32,6 +33,7 @@ public:
     const std::vector<ValueInfo> & inputs() const override { return graph_.inputs; }
     const std::vector<ValueInfo> & outputs() const override { return graph_.outputs; }
     ValueMap                       run(const ValueMap & feeds, const std::vector<std::string> &) override {
+        throw_if_stopped();
         for (const auto & in : graph_.inputs) {
             const auto it = feeds.find(in.name);
             CHECK(it != feeds.end() && it->second->dtype() == in.dtype && it->second->shape().size() == in.shape.size());

@@ -69,6 +69,10 @@ struct DecoderCache::State {
 
     // What a model remembers in another way than by token cannot go back. keep() saves it as it is now, for crop().
     bool has_states() const;
+
+    // After a run that did not end: goes back to `length` tokens. False when parts of that are overwritten.
+    bool undo();
+
     void keep();
 
     // Sequence i becomes a copy of what `sequences[i]` was.

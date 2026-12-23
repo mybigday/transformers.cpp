@@ -6,10 +6,13 @@
 #include "transformers/decoder.h"
 #include "transformers/ort.h"
 #include "transformers/registry.h"
+#include "transformers/stop.h"
 
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <random>
+#include <thread>
 
 using namespace transformers;
 using Ids = std::vector<int64_t>;
@@ -75,6 +78,69 @@ struct Test {
             logits = decoder.step(cache, { next });
         }
         CHECK_ERROR(decoder.step(cache, { 1, 2 }), "one token for each sequence");
+    }
+
+    // Stopped at any moment, of the first text or of one that goes on, the cache is as good as before.
+    void stops(size_t most, std::chrono::microseconds step) {
+        DecoderCache cache;
+        Ids          ids;
+        size_t       stopped = 0, kept = 0;
+        for (int i = 0; i < 40; ++i) {
+            if (ids.size() + 8 > most) ids.clear();
+            const size_t had = ids.empty() ? 0 : cache.length();
+            for (const int64_t id : text(ids.empty() ? 4 : std::max<size_t>(8, most / 4))) ids.push_back(id);
+            if (ids.size() > most) ids.resize(most);
+            const StopSource stop;
+            bool             ended = false;
+            {
+                const StopScope scope(stop.token());
+                if (i % 8 == 0) stop.request(); // small models are done too soon for the other thread
+                std::thread other([&] {
+                    std::this_thread::sleep_for(step * (i % 8));
+                    stop.request();
+                });
+                try {
+                    decoder.begin(cache, { ids }, ids.size());
+                } catch (const Cancelled &) {
+                    ended = true;
+                }
+                other.join();
+            }
+            if (ended) {
+                ++stopped;
+                CHECK(cache.length() < ids.size());
+                kept += had && cache.length() >= had;
+                ids.back() = text(1)[0]; // the next one is another text
+            }
+            if (i % 3 == 0) ids.push_back(text(1)[0]);
+            if (ids.size() > most) ids.resize(most);
+            same(alone(ids), decoder.begin(cache, { ids }, ids.size()).as<float>(), "after a stop");
+        }
+        std::printf("%s: stopped %zu of 40, %zu with the text before\n", name, stopped, kept);
+        CHECK(stopped > 0);
+    }
+
+    // What generate() returns until then
+    void stopped_text(size_t beams) {
+        const StopSource  stop;
+        GenerationOptions o;
+        o.max_new_tokens = 6;
+        const Ids prompt = text(4);
+        const auto whole = generate(decoder, { prompt }, o).at(0).ids;
+        if (beams > 1) o.num_beams = beams;
+        o.stop = stop.token();
+        if (beams == 1) {
+            const auto some = generate(decoder, { prompt }, o, [&, n = 0](size_t, int64_t) mutable {
+                if (++n == 3) stop.request();
+                return std::nullopt;
+            }).at(0);
+            CHECK(some.finish == FinishReason::cancelled && some.ids == Ids(whole.begin(), whole.begin() + 3));
+        } else {
+            CHECK(generate(decoder, { prompt }, o).at(0).finish == FinishReason::length);
+            stop.request();
+        }
+        const auto none = generate(decoder, { prompt, prompt }, o);
+        CHECK(none.size() == 2 && none[1].ids.empty() && none[1].finish == FinishReason::cancelled);
     }
 
     void batches() {
@@ -177,6 +243,7 @@ int main(int argc, char ** argv) {
         test.batches();
         test.long_batch();
         test.reuse(!state, 60, argc <= 3); // memory of a device cannot grow
+        test.stops(1200, std::chrono::milliseconds(30));
         std::printf("ok\n");
         return 0;
     }
@@ -207,6 +274,9 @@ int main(int argc, char ** argv) {
         test.steps();
         test.batches();
         test.reuse(name != "state", 24);
+        test.stops(24, std::chrono::microseconds(20));
+        test.stopped_text(1);
+        test.stopped_text(2);
 
         // The same when the graph computes only the last logits.
         SessionOptions last = how;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "transformers/backend.h"
+#include "transformers/stop.h"
 #include "transformers/tasks.h"
 
 #include <filesystem>
@@ -42,10 +43,21 @@ public:
     virtual ~Pipeline() = default;
 
     /// One output for each input. Throws when the model does not support an option. Not to be called
-    /// from several threads at once.
-    virtual std::vector<Output> run_batch(const std::vector<Input> & inputs, const Options & options = {}) = 0;
+    /// from several threads at once. `options.stop` ends it early (stop.h).
+    std::vector<Output> run_batch(const std::vector<Input> & inputs, const Options & options = {}) {
+        const StopScope scope(stop_of(options, 0));
+        return run_all(inputs, options);
+    }
 
     Output run(const Input & input, const Options & options = {}) { return std::move(run_batch({ input }, options).at(0)); }
+
+protected:
+    virtual std::vector<Output> run_all(const std::vector<Input> & inputs, const Options & options) = 0;
+
+private:
+    // Tasks of others may have no such option.
+    template <class O> static auto      stop_of(const O & options, int) -> decltype(StopToken(options.stop)) { return options.stop; }
+    template <class O> static StopToken stop_of(const O &, long) { return {}; }
 };
 
 struct LoadOptions {

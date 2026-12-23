@@ -185,7 +185,7 @@ class VoiceActivityDetector final : public Pipeline<VoiceActivityDetection> {
 public:
     explicit VoiceActivityDetector(ModelContext & context) : model_(context.load<VoiceActivityModel>()) {}
 
-    std::vector<Output> run_batch(const std::vector<Audio> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Audio> & inputs, const Options & options) override {
         std::vector<Output> out;
         for (const auto & audio : inputs) {
             Output one;

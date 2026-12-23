@@ -2,6 +2,7 @@
 
 #include "saved_chats.h"
 #include "transformers/pipeline.h"
+#include "transformers/stop.h"
 #include "voices.h"
 
 #include <condition_variable>
@@ -11,14 +12,27 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace transformers::serve {
 
 using IsCancelled = std::function<bool()>; // can be asked from any thread
 
-// The client is gone, or the server ends.
-struct Cancelled {};
+// Stops a run when the client is gone, or the server ends.
+class StopWhen {
+public:
+    explicit StopWhen(IsCancelled cancelled);
+    ~StopWhen();
+    StopToken token() const { return stop_.token(); }
+
+private:
+    StopSource              stop_;
+    std::mutex              mutex_;
+    std::condition_variable changed_;
+    bool                    done_ = false;
+    std::thread             thread_; // last: it uses the others
+};
 
 // Lets one request in at a time, in the order in which they came.
 class Queue {

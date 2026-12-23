@@ -13,7 +13,7 @@ public:
     explicit AudioClassifier(ModelContext & context)
         : processor_(context.processor()), model_(context.load<AudioClassificationModel>()), labels_(context.config()) {}
 
-    std::vector<Output> run_batch(const std::vector<Audio> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Audio> & inputs, const Options & options) override {
         std::vector<Output> out;
         for (const auto & audio : inputs) {
             const Tensor logits = model_->logits(processor_->feature_extractor()(audio));
@@ -33,7 +33,7 @@ public:
     explicit ZeroShotAudioClassifier(ModelContext & context)
         : tokenizer_(context.tokenizer()), processor_(context.processor()), model_(context.load<ZeroShotAudioClassificationModel>()) {}
 
-    std::vector<Output> run_batch(const std::vector<Audio> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Audio> & inputs, const Options & options) override {
         const ValueMap      tokens = encode_batch(*tokenizer_, sentences(options.labels, options.hypothesis_template));
         std::vector<Output> out;
         for (const auto & audio : inputs) {

@@ -18,7 +18,7 @@ public:
         mask_ = *id;
     }
 
-    std::vector<Output> run_batch(const std::vector<std::string> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<std::string> & inputs, const Options & options) override {
         std::vector<int64_t> targets;
         for (const auto & word : options.targets) {
             const auto known = tokenizer_->token_to_id(word);

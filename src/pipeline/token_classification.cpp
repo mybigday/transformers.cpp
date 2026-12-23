@@ -61,7 +61,7 @@ public:
         marks_words_ = tokenizer_->token_to_id("##s") || tokenizer_->token_to_id("##e");
     }
 
-    std::vector<Output> run_batch(const std::vector<std::string> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<std::string> & inputs, const Options & options) override {
         EncodeOptions encode;
         encode.offsets               = true;
         encode.overflowing           = true;

@@ -20,7 +20,7 @@ public:
     explicit MultimodalGenerator(ModelContext & context)
         : tokenizer_(context.tokenizer()), processor_(context.processor()), model_(context.load<MultimodalLanguageModel>()), defaults_(with_end_token(model_->defaults(), *tokenizer_)), chats_(context, tokenizer_) {}
 
-    std::vector<Output> run_batch(const std::vector<Input> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Input> & inputs, const Options & options) override {
         if constexpr (std::is_same_v<Task, AnyToAny>) {
             const auto can = model_->output_modalities();
             if (std::find(can.begin(), can.end(), options.output) == can.end()) {
@@ -30,7 +30,7 @@ public:
             }
         }
         std::vector<Output> out;
-        for (const auto & input : inputs) { // one by one: images and audio differ in what they need
+        const auto          make = [&](const Input & input) -> Output {
             ProcessorInput all;
             const auto     text    = prompt_text(input.prompt, *tokenizer_);
             all.texts              = { text };
@@ -39,16 +39,14 @@ public:
             all.add_special_tokens = !input.prompt.chat_options; // the template has them
             auto prompt            = model_->encode((*processor_)(all), options.cache.get());
             if constexpr (std::is_same_v<Task, AnyToAny>) {
-                if (options.output != Modality::text) {
-                    out.push_back(media(prompt, options));
-                    continue;
-                }
+                if (options.output != Modality::text) return media(prompt, options);
             }
             Output one;
             static_cast<TextGeneration::Output &>(one) = std::move(generate_texts(model_->decoder(), tokenizer_, { std::move(prompt.ids) }, { chats_.read(input.prompt, text, options) }, defaults_, options, std::move(prompt.context), out.size()).at(0));
             if (!input.images.empty()) one.regions = processor_->find_regions(one.ids, text, input.images[0]);
-            out.push_back(std::move(one));
-        }
+            return one;
+        };
+        for (const auto & input : inputs) out.push_back(until_stopped([&] { return make(input); })); // one by one: images and audio differ in what they need
         return out;
     }
 

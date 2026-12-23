@@ -15,7 +15,7 @@ public:
         : tokenizer_(context.tokenizer()), model_(context.load<SequenceClassificationModel>()), labels_(context.config()),
           multi_label_(string_or(context.config(), "problem_type") == "multi_label_classification") {}
 
-    std::vector<Output> run_batch(const std::vector<TextInput> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<TextInput> & inputs, const Options & options) override {
         if (inputs.empty()) return {};
         const Tensor logits = model_->logits(encode_batch(*tokenizer_, inputs));
         if (logits.shape().size() != 2) throw Error("expected one row of logits for each text");

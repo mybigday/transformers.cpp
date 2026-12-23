@@ -14,7 +14,7 @@ public:
         : processor_(context.processor()), model_(context.load<ImageClassificationModel>()), labels_(context.config()),
           multi_label_(string_or(context.config(), "problem_type") == "multi_label_classification") {}
 
-    std::vector<Output> run_batch(const std::vector<Image> & inputs, const Options & options) override {
+    std::vector<Output> run_all(const std::vector<Image> & inputs, const Options & options) override {
         std::vector<Output> out;
         for (const auto & image : inputs) {
             const Tensor logits = model_->logits(processor_->image_processor()({ image }));

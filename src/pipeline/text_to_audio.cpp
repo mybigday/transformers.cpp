@@ -9,7 +9,7 @@ class TextToAudioPipeline final : public Pipeline<TextToAudio> {
 public:
     explicit TextToAudioPipeline(ModelContext & context) : tokenizer_(context.tokenizer()), model_(context.load<TextToAudioModel>()) {}
 
-    std::vector<Audio> run_batch(const std::vector<std::string> & inputs, const Options & options) override {
+    std::vector<Audio> run_all(const std::vector<std::string> & inputs, const Options & options) override {
         std::vector<Audio> out;
         for (const auto & text : inputs) out.push_back(model_->generate(model_->encode(*tokenizer_, text, options), options));
         return out;
