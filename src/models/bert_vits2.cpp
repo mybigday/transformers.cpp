@@ -17,6 +17,23 @@ const char * const kDigits[] = { "零", "一", "二", "三", "四", "五", "六"
 
 bool is_digit(char32_t c) { return c >= '0' && c <= '9'; }
 
+// The two phonemes of a syllable. Some repos have them as a table, zh_g2p.json, which says the same.
+std::pair<std::string, std::string> phonemes_of_syllable(const std::string & pinyin) {
+    if (pinyin.empty()) return {};
+    const char first = pinyin[0];
+    if (first == 'a' || first == 'e' || first == 'o') return { std::string(2, static_cast<char>(first - 'a' + 'A')), pinyin };
+    if (pinyin == "yan") return { "y", "En" };
+    if (pinyin == "ye") return { "y", "E" };
+    const size_t      length  = starts_with(pinyin, "zh") || starts_with(pinyin, "ch") || starts_with(pinyin, "sh") ? 2 : 1;
+    const std::string initial = pinyin.substr(0, length);
+    std::string       final     = pinyin.substr(length);
+    const auto        is_one_of = [&](const char * letters) { return length == 1 && std::string(letters).find(first) != std::string::npos; };
+    if (final == "i" && (length == 2 || first == 'r')) final = "ir";
+    else if (final == "i" && is_one_of("zcs")) final = "i0";
+    else if (starts_with(final, "u") && is_one_of("jqxy")) final[0] = 'v'; // it is written as "u", and said as "ü"
+    return { initial, final };
+}
+
 // A letter of a word in another script. Those of numbers are Chinese by now.
 bool is_letter(char32_t c) { return unicode::is_word(c) && !unicode::is_han(c); }
 
@@ -142,9 +159,8 @@ public:
             bert_     = load_tokenizer(context.source(), folder);
         }
         if (!bert_) throw Error("Bert-VITS2 is only implemented for Chinese, which this model does not have");
-        auto table = context.json("zh_g2p.json");
-        if (table.empty()) table = context.json("data/zh_g2p.json");
-        phonemes_ = table.get<std::map<std::string, std::vector<std::string>>>();
+        // Some repos do not say that their BERT is uncased. Then each word with a capital would be unknown to it.
+        uncased_  = !bert_->token_to_id("A");
         vocab_    = context.json("vocab.json").get<std::map<std::string, int64_t>>();
         blank_    = bool_or(config, "add_blank", true);
         pad_      = id_of(config.value("pad_token", "_"));
@@ -187,7 +203,7 @@ public:
             ++i;
         }
 
-        const auto bert = bert_->encode(text);
+        const auto bert = encode_for_bert(text);
         if (counts.empty() || counts.size() + 2 != bert.ids.size()) throw Error("the text has symbols that the BERT of the model does not read one by one");
         std::vector<int64_t> languages(ids.size(), language_);
         if (blank_) {
@@ -215,6 +231,8 @@ public:
     Audio generate(const ValueMap & inputs, const TextToAudio::Options &) override { return to_audio(*graph_.run(inputs).at("waveform"), sampling_rate_); }
 
 private:
+    Encoding encode_for_bert(const std::string & text) const { return bert_->encode(uncased_ ? lowercase_ascii(text) : text); }
+
     int64_t id_of(const std::string & phoneme) const {
         const auto it = vocab_.find(phoneme);
         return it != vocab_.end() ? it->second : unknown_;
@@ -227,10 +245,11 @@ private:
             pinyin.pop_back();
         }
         pinyin        = replace_text(replace_text(lowercase_ascii(pinyin), "ü", "v"), "u:", "v");
-        const auto it = phonemes_.find(pinyin);
-        if (it == phonemes_.end()) throw Error("the model does not know the pinyin '" + pinyin + "'");
-        for (const auto & phoneme : it->second) add(id_of(phoneme), tone);
-        return static_cast<int64_t>(it->second.size());
+        const auto [initial, final] = phonemes_of_syllable(pinyin);
+        if (!vocab_.count(initial) || !vocab_.count(final)) throw Error("the model does not know the pinyin '" + pinyin + "'");
+        add(vocab_.at(initial), tone);
+        add(vocab_.at(final), tone);
+        return 2;
     }
 
     // Adds what BERT takes as one piece: a word, also with an apostrophe or with symbols that are not punctuation, as in "m²".
@@ -255,7 +274,7 @@ private:
             piece += word;
             for (const int64_t id : phonemes_of(word, options)) add_one(id);
         }
-        const size_t tokens = bert_->encode(piece).ids.size() - 2; // without [CLS] and [SEP]
+        const size_t tokens = encode_for_bert(piece).ids.size() - 2; // without [CLS] and [SEP]
         for (size_t k = 0; k < tokens; ++k) counts.push_back(static_cast<int64_t>(count * (k + 1) / tokens - count * k / tokens));
         return i;
     }
@@ -296,13 +315,12 @@ private:
         return out;
     }
 
-    SingleGraph                                        graph_;
-    int                                             sampling_rate_;
-    std::shared_ptr<const Tokenizer>                bert_;
-    std::map<std::string, std::vector<std::string>> phonemes_; // of a syllable
-    std::map<std::string, int64_t>                  vocab_;
-    int64_t                                         language_ = 0, pad_ = 0, unknown_ = 0, space_ = 0;
-    bool                                            blank_;
+    SingleGraph                      graph_;
+    int                              sampling_rate_;
+    std::shared_ptr<const Tokenizer> bert_;
+    std::map<std::string, int64_t>   vocab_;
+    int64_t                          language_ = 0, pad_ = 0, unknown_ = 0, space_ = 0;
+    bool                             blank_, uncased_;
 };
 
 } // namespace
