@@ -70,10 +70,13 @@ function makeStream(native, handle) {
   }
 }
 
+// The signals of React Native have neither a reason nor throwIfAborted().
+const reasonOf = (signal) => signal.reason ?? Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
+
 function makePipeline(native, handle) {
   const next = inOrder()
   const run = async (input, { on_text, signal, ...options }) => {
-    signal?.throwIfAborted?.()
+    if (signal?.aborted) throw reasonOf(signal)
     const batch = Array.isArray(input) && !isChat(input)
     const data = []
     let failed // an error of the application must not get lost
@@ -97,7 +100,7 @@ function makePipeline(native, handle) {
       return batch ? results : results[0]
     } catch (error) {
       if (failed) throw failed.error
-      if (signal?.aborted) throw signal.reason ?? Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }) // React Native may have no reason
+      if (signal?.aborted) throw reasonOf(signal)
       throw error
     } finally {
       signal?.removeEventListener?.('abort', stop)

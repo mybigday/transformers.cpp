@@ -63,6 +63,7 @@ test('text as it is made', async () => {
   assert.equal(text, whole.text)
   await assert.rejects(generate('w1 w2 w3', { ...options, on_text: () => { throw new Error('of the app') } }), /of the app/)
   await assert.rejects(generate('w1', { ...options, signal: AbortSignal.abort() }), { name: 'AbortError' })
+  await assert.rejects(generate('w1', { ...options, signal: { aborted: true } }), { name: 'AbortError' }) // as in React Native
   assert.deepEqual((await generate('w1 w2 w3', options)).ids, IDS) // still works
 })
 
