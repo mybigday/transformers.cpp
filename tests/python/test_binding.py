@@ -1,0 +1,192 @@
+"""The Python binding with small graphs: pip install '.[onnxruntime,test]' && pytest"""
+
+import gc
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import transformers_cpp
+from transformers_cpp import Error, Model, Runtime, _values, pipeline
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+IDS = [27, 29, 24, 13, 18, 19, 20, 12]  # as natively
+TEMPLATE = "{% for m in messages %}{{ m.content }}{% endfor %}{% for t in tools or [] %} {{ t.name }}{% endfor %}{% if add_generation_prompt %} w3{% endif %}"
+
+
+@pytest.fixture(scope="module")
+def runtime():
+    return Runtime("ort", os.environ.get("TFCPP_ORT_LIBRARY"))
+
+
+@pytest.fixture(scope="module")
+def model(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("模型")  # paths are UTF-8
+    (directory / "onnx").mkdir()
+    shutil.copy(FIXTURES / "generation/growing.onnx", directory / "onnx/model.onnx")
+    files = {
+        "config.json": {"model_type": "gpt2", "architectures": ["GPT2LMHeadModel"], "max_position_embeddings": 32},
+        "tokenizer.json": {"added_tokens": [], "pre_tokenizer": {"type": "WhitespaceSplit"}, "model": {"type": "WordLevel", "unk_token": "w0", "vocab": {f"w{i}": i for i in range(32)}}},
+        "tokenizer_config.json": {"chat_template": TEMPLATE},
+    }
+    for name, value in files.items():
+        (directory / name).write_text(json.dumps(value), encoding="utf-8")
+    with Model(directory) as model:
+        yield model
+
+
+@pytest.fixture(scope="module")
+def generate(runtime, model):
+    with pipeline("text-generation", model, runtime=runtime, providers=["CPU"], intra_op_threads=1) as generate:
+        yield generate
+
+
+def test_files(model):
+    assert any(f["name"] == "onnx/model.onnx" and f["size"] > 0 for f in model.files)
+    assert model.json("config.json")["model_type"] == "gpt2"
+    with pytest.raises(Error, match=r"nope\.json"):
+        model.text("nope.json")
+    with pytest.raises(Error):
+        Model("/nope/模型")
+
+
+def test_one_input_and_a_batch(generate):
+    one = generate("w1 w2 w3", max_new_tokens=8)
+    assert one["ids"] == IDS and one["finish_reason"] == "length"
+    assert [r["ids"] for r in generate(["w1 w2 w3"] * 2, max_new_tokens=np.int64(8), top_k=None)] == [IDS] * 2
+    assert generate([], max_new_tokens=8) == []
+
+
+def test_threads(generate):
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(generate("w1 w2 w3", max_new_tokens=8)["ids"])) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == [IDS] * 6
+
+
+def test_chats(model, generate):
+    messages = [{"role": "user", "content": "w1"}]
+    chat = {"messages": messages, "tools": [{"name": "w2"}], "add_generation_prompt": True}
+    assert model.chat_text(chat) == "w1 w2 w3"
+    assert model.chat_text(messages) == "w1"
+    assert generate(chat, max_new_tokens=8)["ids"] == IDS
+    assert isinstance(generate(messages, max_new_tokens=1), dict)
+
+
+def test_text_as_it_is_made(generate):
+    parts = []
+    whole = generate("w1 w2 w3", max_new_tokens=8, on_text=parts.append)
+    assert len(parts) > 1 and "".join(parts) == whole["text"]
+    indices = set()
+    generate(["w1 w2 w3"] * 2, max_new_tokens=8, on_text=lambda text, index: indices.add(index))
+    assert indices == {0, 1}
+    assert len(generate("w1 w2 w3", max_new_tokens=8, on_text=lambda text: False)["ids"]) < 8
+
+    def interrupted(text):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        generate("w1 w2 w3", max_new_tokens=8, on_text=interrupted)
+    with pytest.raises(RuntimeError, match="is running"):  # and it does not wait for itself
+        generate("w1 w2 w3", max_new_tokens=8, on_text=lambda text: generate("w1"))
+    with pytest.raises(RuntimeError, match="is running"):
+        generate("w1 w2 w3", max_new_tokens=8, on_text=lambda text: generate.close())
+    assert generate("w1 w2 w3", max_new_tokens=8)["ids"] == IDS  # still works
+
+
+def run(model, code):
+    start = """
+import sys, threading, time, _thread
+from transformers_cpp import Runtime, pipeline
+generate = pipeline("text-generation", sys.argv[1], runtime=Runtime("ort", sys.argv[2] or None))
+"""
+    return subprocess.run([sys.executable, "-c", start + code, model.path, os.environ.get("TFCPP_ORT_LIBRARY", "")], capture_output=True, text=True, timeout=60)
+
+
+def test_ctrl_c(model):
+    done = run(model, """
+for _ in range(20):
+    threading.Timer(0.02, _thread.interrupt_main).start()
+    try:
+        while True:
+            generate("w1 w2 w3", max_new_tokens=28)
+    except KeyboardInterrupt:
+        pass
+print("done")
+""")  # fmt: skip
+    assert (done.returncode, done.stdout.strip()) == (0, "done"), done.stderr
+    assert "ignored" not in done.stderr
+
+
+def test_exit_while_a_thread_runs(model):
+    done = run(model, """
+def forever():
+    while True:
+        generate("w1 w2 w3", max_new_tokens=28)
+threading.excepthook = lambda _: None
+threading.Thread(target=forever, daemon=True).start()
+time.sleep(0.1)
+""")  # fmt: skip
+    assert done.returncode == 0, done.stderr
+
+
+def test_errors(runtime, model, generate):
+    with pytest.raises(Error, match="nope"):
+        runtime.register_provider("Nope", "/nope/libnope.so")
+    with pytest.raises(Error, match="unknown task 'no-task'"):
+        pipeline("no-task", model, runtime=runtime)
+    with pytest.raises(Error, match="Nope"):
+        pipeline("text-generation", model, runtime=runtime, providers=["Nope"])
+    with pytest.raises(Error, match="number"):
+        generate("w1", max_new_tokens="x")
+    with pytest.raises(Error, match="voice-activity-detection"):
+        generate.stream(16000)
+    with pytest.raises(TypeError, match="object"):
+        generate(object())
+    once = pipeline("text-generation", model, runtime=runtime)
+    once.close()
+    once.close()
+    with pytest.raises(RuntimeError, match="is closed"):
+        once("w1")
+
+
+def test_a_pipeline_outlives_its_model(runtime, model):
+    generate = pipeline("text-generation", Path(model.path), runtime=runtime)
+    gc.collect()
+    assert generate("w1 w2 w3", max_new_tokens=8)["ids"] == IDS
+
+
+def test_arrays_of_inputs():
+    data = []
+    image = np.arange(24, dtype=np.uint8).reshape(2, 4, 3)
+    assert _values.pack(image[:, ::-1], data) == {"data": {"$data": 0, "size": 24}, "width": 4, "height": 2}
+    assert data[0].tobytes() == image[:, ::-1].tobytes()  # contiguous
+    for name in ("data", "array"):
+        audio = _values.pack({name: np.zeros(5), "sampling_rate": 8000}, data)
+        assert audio == {"data": {"$data": len(data) - 1, "size": 20}, "sampling_rate": 8000}  # 32 bits
+    assert _values.pack({"image": Path("a.png")}, data) == {"image": {"$file": "a.png"}}
+    for wrong in (np.zeros((2, 2)), {"data": np.zeros(4, np.int16), "sampling_rate": 1}, {"data": np.zeros((4, 2)), "sampling_rate": 1}):
+        with pytest.raises(TypeError):
+            _values.pack(wrong, data)
+
+
+def test_pillow_images():
+    images = pytest.importorskip("PIL.Image")
+    for mode, bytes_per_pixel in (("L", 1), ("RGB", 3), ("RGBA", 4), ("P", 3), ("1", 3)):
+        data = []
+        packed = _values.pack(images.new(mode, (4, 2)), data)
+        assert (packed["width"], packed["height"], packed["data"]["size"]) == (4, 2, 8 * bytes_per_pixel)
+
+
+def test_all_names_are_there():
+    for name in transformers_cpp.__all__:
+        assert getattr(transformers_cpp, name).__doc__

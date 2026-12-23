@@ -111,6 +111,7 @@ Models for LiteRT are `.tflite` graphs, and for text generation also `.litertlm`
 | [Speech](docs/speech.md) | recognition, voice activity, text to speech |
 | [Runtimes](docs/runtimes.md) | ONNX Runtime, LiteRT, and graphs without a pipeline |
 | [Web](docs/web.md), [Node.js and React Native](docs/javascript.md) | the JavaScript API |
+| [Python](docs/python.md) | the Python package |
 | [HTTP server](docs/serve.md) | `tfcpp serve`, for clients of the OpenAI API |
 | [Performance](docs/performance.md), [benchmarks](docs/benchmarks.md) | what to choose, and what it brings |
 | [Development](docs/development.md) | where things are, adding models, tests |

@@ -8,6 +8,7 @@
       <tab type="user" visible="yes" url="@ref docs/runtimes.md" title="Runtimes"/>
       <tab type="user" visible="yes" url="@ref docs/web.md" title="Web"/>
       <tab type="user" visible="yes" url="@ref docs/javascript.md" title="Node.js and React Native"/>
+      <tab type="user" visible="yes" url="@ref docs/python.md" title="Python"/>
       <tab type="user" visible="yes" url="@ref docs/serve.md" title="HTTP server"/>
       <tab type="user" visible="yes" url="@ref docs/performance.md" title="Performance"/>
       <tab type="user" visible="yes" url="@ref docs/benchmarks.md" title="Benchmarks"/>

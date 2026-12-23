@@ -49,4 +49,4 @@ Android builds the library with the app.
 
 ## Other languages
 
-Both are built on the C interface in [tfcpp.h](../bindings/c/tfcpp.h), where inputs, options and results are JSON.
+These and the package for [Python](python.md) are built on the C interface in [tfcpp.h](../bindings/c/tfcpp.h), where inputs, options and results are JSON. `-DTFCPP_BINDING_C_SHARED=ON` makes a library of it that other languages can load.
