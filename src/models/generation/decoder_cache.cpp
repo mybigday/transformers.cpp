@@ -281,9 +281,11 @@ void DecoderCache::State::select(const std::vector<size_t> & sequences) {
             continue;
         }
         ValuePtr & spare = spare_[e.input];
-        if (!spare || spare->shape() != shape) spare = graph.allocate(e.input, shape);
+        const bool fresh = !spare || spare->shape() != shape;
+        if (fresh) spare = graph.allocate(e.input, shape);
         Tensor to = spare->to_cpu();
-        if (e.zeros && !same) std::memcpy(to.data(), zeros_of(e, shape).data(), to.bytes());
+        // The graph reads all of it, and a NaN stays one with a weight of 0.
+        if (e.zeros && fresh) std::memcpy(to.data(), zeros_of(e, shape).data(), to.bytes());
         // What is not in use yet stays out of it, which is most of a long cache.
         copy_rows(from, to, e.batch, sequences, e.kind == Kind::shared || e.kind == Kind::fixed ? e.axis : 0, length);
         const ValuePtr before = same ? make_value(from) : nullptr;
