@@ -24,6 +24,11 @@ export interface PipelineOptions {
   providers?: (string | Provider)[]
   config?: Record<string, string>
   intra_op_threads?: number
+  /**
+   * A directory for what a GTUF file has for an accelerator such as the Qualcomm NPU, which must be in files of its own. It is
+   * written there once and never deleted. Without it, loading such a model takes much more memory. Not on the Web.
+   */
+  context_dir?: string
 }
 
 export interface RunOptions {

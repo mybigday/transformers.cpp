@@ -389,6 +389,7 @@ SessionOptions session_options(const json & options) {
     set(options, "intra_op_threads", out.intra_op_threads);
     set(options, "accuracy_level", out.accuracy_level);
     set(options, "cache_length", out.cache_length);
+    out.context_dir = std::filesystem::u8path(options.value("context_dir", std::string()));
     return out;
 }
 
