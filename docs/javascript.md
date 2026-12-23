@@ -17,6 +17,7 @@ const { text } = await transcribe({ $file: '/recordings/one.wav' }, { language: 
 - `signal`, of an `AbortController`, ends the run early, also while the model reads a long prompt. Tasks that make text return what they have until then, and others reject with the reason of the signal. It is not there on the Web, where a page can use `on_text` for text.
 - Calls of one pipeline run one after another.
 - `providers` has the names that ONNX Runtime knows, such as `'CoreML'` or `{ name: 'QNN', options: { backend_path: 'libQnnHtp.so' } }`. `runtime.registerProvider('QNNExecutionProvider', 'libonnxruntime_providers_qnn.so')` loads one that is a library of its own, as in C++ `Backend::register_provider()`.
+- `context_dir` is a directory for the graphs that a GTUF file has for an NPU, such as Qualcomm's. They are written there once, and the library never deletes them. Without it, loading such a model takes much more memory.
 - For `phonemize`, which is a function in C++, pass `phonemes: { '<text>': '<phonemes>' }` with an entry for each text that the model asks for.
 
 [index.d.ts](../bindings/common/index.d.ts) has all types.
