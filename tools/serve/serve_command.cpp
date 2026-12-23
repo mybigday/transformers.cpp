@@ -165,11 +165,15 @@ int serve_command(const std::vector<std::string> & args) {
         ModelSettings settings = model;
         if (!one.voices.empty()) settings.voices = open_directory(fs::u8path(one.voices));
         for (const auto & [part, where] : one.parts) settings.load.parts[part] = open_model(fs::u8path(where));
-        if (!one.pinyin.empty()) settings.phonemizers.emplace_back("zh", pinyin(fs::u8path(one.pinyin)));
         for (const auto & [language, dir] : one.phonemis) {
             PhonemisOptions how;
             how.ipa = make_context(source, backends[kind], settings.load, registry)->config().value("model_type", "") != "style_text_to_speech_2"; // Kokoro has letters of its own
             settings.phonemizers.emplace_back(language, phonemis(language, fs::u8path(dir), how));
+        }
+        if (!one.pinyin.empty()) {
+            auto chinese = pinyin(fs::u8path(one.pinyin));
+            if (!settings.phonemizers.empty()) chinese = chinese_and_words(std::move(chinese), settings.phonemizers[0].second);
+            settings.phonemizers.insert(settings.phonemizers.begin(), { "zh", std::move(chinese) });
         }
         models.push_back(std::make_unique<ServedModel>(name, source, backends[kind], std::move(settings), registry));
         const auto        start = std::chrono::steady_clock::now();

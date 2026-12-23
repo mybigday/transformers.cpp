@@ -123,7 +123,7 @@ if(TFCPP_PIPELINES)
         list(APPEND targets transformers-grammar)
     endif()
 
-    add_library(transformers-phonemizers STATIC src/phonemizer/pinyin.cpp src/phonemizer/phonemis.cpp)
+    add_library(transformers-phonemizers STATIC src/phonemizer/chinese_and_words.cpp src/phonemizer/pinyin.cpp src/phonemizer/phonemis.cpp)
     add_library(transformers::phonemizers ALIAS transformers-phonemizers)
     target_include_directories(transformers-phonemizers PRIVATE src)
     target_link_libraries(transformers-phonemizers PUBLIC transformers-pipelines)

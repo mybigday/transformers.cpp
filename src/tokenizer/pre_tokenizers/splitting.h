@@ -39,6 +39,4 @@ inline void split_regex(Pieces & pieces, const unicode::Regex & regex, bool inve
     split_pieces(pieces, [&](std::string_view s, std::vector<Range> & matches) { matcher.find_all(s, matches, empty); }, invert, behavior);
 }
 
-bool is_bert_punctuation(char32_t c); // punctuation.cpp
-
 } // namespace transformers::tokenizer

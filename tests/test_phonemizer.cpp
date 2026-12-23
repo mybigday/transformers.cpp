@@ -44,6 +44,11 @@ void test_pinyin() {
 #endif
 }
 
+void test_chinese_and_words() {
+    const auto say = chinese_and_words([](const std::string &) { return "chinese"; }, [](const std::string &) { return "words"; });
+    CHECK(say("你好") == "chinese" && say("〇") == "chinese" && say("Hello") == "words" && say("かな") == "words");
+}
+
 void test_phonemis() {
 #ifdef TFCPP_PHONEMIS
     TempDir tmp;
@@ -73,6 +78,7 @@ void test_phonemis() {
 
 int main() {
     test_pinyin();
+    test_chinese_and_words();
     test_phonemis();
     std::printf("ok\n");
 }

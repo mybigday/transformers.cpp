@@ -59,7 +59,10 @@ VITS and MMS, Kokoro and StyleTTS 2, Supertonic, SpeechT5, OuteTTS, Chatterbox, 
 
 o.phonemize = phonemis("en-us", "Phonemis/data/en-us");        // Kokoro
 o.phonemize = pinyin("cpp-pinyin/data/dialects/mandarin");     // Bert-VITS2, the only one that needs pinyin
+o.phonemize = chinese_and_words(pinyin(dictionary), phonemis("en-us", data)); // the same, for Chinese with English words
 ```
+
+A function of your own for Bert-VITS2 gets two kinds of text: Chinese characters, for which it returns the pinyin of each ("ni2 hao3"), and a word of another script, for which it returns IPA ("hɛlˈoʊ"). The model reads these words with the sounds of English.
 
 | | [Phonemis](https://github.com/software-mansion-labs/Phonemis) | [cpp-pinyin](https://github.com/wolfgitpr/cpp-pinyin) |
 |---|---|---|

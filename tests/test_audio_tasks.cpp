@@ -284,6 +284,70 @@ void test_text_to_audio() {
     CHECK(p->run("x", options).samples == std::vector<float>({ 2, 1, 0 }));
 }
 
+void test_chinese_with_english() { // Bert-VITS2
+    Repo repo;
+    repo.file("config.json", { { "model_type", "bert_vits2" } });
+    repo.file("processor_config.json", { { "bert_tokenizers", { { "zh", "bert_zh" } } } });
+    repo.file("tokenizer_config.json", { { "languages", { "zh" } }, { "add_blank", false } });
+    repo.file("tokenizer.json", words({ "_" }, "▁"));
+    repo.file("zh_g2p.json", { { "hao", { "h", "ao" } } });
+    const std::vector<std::string> phonemes{ "_", "UNK", "SP", "h", "ao", ".", "hh", "ah", "l", "ow", "V", "iy", "d", "n", "t" };
+    json                           vocab;
+    for (size_t i = 0; i < phonemes.size(); ++i) vocab[phonemes[i]] = i;
+    repo.file("vocab.json", vocab);
+    std::filesystem::create_directory(repo.tmp.path / "bert_zh");
+    repo.file("bert_zh/tokenizer_config.json", { { "tokenizer_class", "BertTokenizer" } });
+    repo.file("bert_zh/tokenizer.json", json::parse(R"({
+        "normalizer": { "type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true },
+        "pre_tokenizer": { "type": "BertPreTokenizer" },
+        "post_processor": { "type": "BertProcessing", "sep": ["[SEP]", 2], "cls": ["[CLS]", 1] },
+        "model": { "type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100,
+                   "vocab": { "[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "好": 3, ".": 4, "hel": 5, "##lo": 6, "don": 7, "'": 8, "t": 9 } } })"));
+    std::map<std::string, std::vector<int64_t>> got;
+    std::vector<ValueInfo>                      inputs;
+    for (const char * name : { "input_ids", "attention_mask", "tone_ids", "language_ids", "word_to_phoneme", "bert_input_ids", "bert_attention_mask" }) inputs.push_back(info(name, DType::i64, { -1, -1 }));
+    repo.graph("model", { inputs, { info("waveform", DType::f32, { -1, -1 }) }, [&](const ValueMap & in) {
+        for (const auto & [name, value] : in) {
+            const Tensor ids = value->to_cpu();
+            got[name].assign(ids.as<int64_t>(), ids.as<int64_t>() + ids.count());
+        }
+        return ValueMap{ { "waveform", floats({ 1, 1 }, { 0 }) } };
+    } });
+    const auto p    = pipeline<TextToAudio>(repo.tmp.path, repo.backend);
+    const auto read = [&](const std::string & text, const TextToAudio::Options & options) {
+        got.clear();
+        p->run(text, options);
+        std::string out;
+        for (const int64_t id : got["input_ids"]) out += (out.empty() ? "" : " ") + phonemes[static_cast<size_t>(id)];
+        return out;
+    };
+    std::vector<std::string> asked;
+    TextToAudio::Options     options;
+    options.phonemize = [&](const std::string & text) {
+        asked.push_back(text);
+        const std::map<std::string, std::string> known{ { "好", "hao3" }, { "Hello", "həlˈoʊ" }, { "V", "vˈiː" }, { "don't", "dˈoʊnt" }, { "x", "β" } };
+        return known.at(text);
+    };
+    CHECK(read("好Hello好.", options) == "h ao hh ah l ow h ao ." && asked == std::vector<std::string>({ "好", "Hello", "好" }));
+    CHECK(got["word_to_phoneme"] == Ids({ 0, 2, 2, 2, 2, 1, 0 }) && got["bert_input_ids"] == Ids({ 1, 3, 5, 6, 3, 4, 2 }));
+    CHECK(got["tone_ids"] == Ids({ 3, 3, 0, 0, 0, 0, 3, 3, 0 }));
+    CHECK(read("好 V", options) == "h ao SP V iy" && got["word_to_phoneme"] == Ids({ 0, 3, 2, 0 }));
+    CHECK(read("don’t", options) == "d ow n t" && got["word_to_phoneme"] == Ids({ 0, 1, 1, 2, 0 }));
+    CHECK(read("x", options) == "UNK");
+    asked.clear();
+    options.phonemize = [&](const std::string & text) {
+        asked.push_back(text);
+        return text == "好" ? "hao3" : "n";
+    };
+    read("rock'n'roll 'quoted' O'好'a m² a_b Wi-Fi", options);
+    CHECK(asked == std::vector<std::string>({ "rock'n'roll", "quoted", "O", "好", "a", "m", "a_b", "Wi", "Fi" }));
+    CHECK(read("好m²", options) == "h ao n UNK" && got["word_to_phoneme"] == Ids({ 0, 2, 2, 0 })); // one token for BERT
+    CHECK(read("好😀😀", options) == "h ao UNK UNK" && got["word_to_phoneme"] == Ids({ 0, 2, 2, 0 }));
+    CHECK(read("👨\u200d👩❤\ufe0f", options) == "UNK UNK UNK");
+    options.phonemize = [](const std::string & text) { return text == "好" ? "hao3" : text; }; // as pinyin() does
+    CHECK_ERROR(p->run("好Hello", options), "phonemes of 'Hello'");
+}
+
 void test_decision() {
     const auto input = Decision::Input::from_json(R"({"state": "b a", "questions": {"which": {"type": "choice", "instructions": "?", "criteria": {"yes": "it is", "no": null}}}})");
     CHECK(input.questions.size() == 1 && input.questions[0].name == "which" && input.questions[0].options.size() == 2 && input.questions[0].options[0].key == "yes" && !input.questions[0].options[1].description);
@@ -309,6 +373,7 @@ int main() {
         test_voice_activity();
         test_word_times();
         test_text_to_audio();
+    test_chinese_with_english();
         test_decision();
     } catch (const std::exception & e) {
         std::fprintf(stderr, "error: %s\n", e.what());
