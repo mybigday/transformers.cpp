@@ -8,7 +8,7 @@ One script makes all tables, in the same way: [benchmark.py](../tests/manual/ben
 
 - **Speed** is the median of nine runs: three rounds in which the programs take turns, each time a new process that warms up and then runs three times. Higher is better. The last table has the time of small pieces of work instead, and each round is the median of 60 runs.
 - **Memory** is the most that a process had in RAM, with the parts of mapped files that it read.
-- **Computer**: AMD Ryzen AI MAX+ 395, Linux, on the CPU with 8 threads. **Phone**: Pixel 7 Pro with 2 threads; it slows down while it is warm, which the median includes.
+- **Computer**: AMD Ryzen AI MAX+ 395, Linux, on the CPU with 8 threads. **Phone**: Pixel 7 Pro with 2 threads; it slows down while it is warm, which the median includes. Its system is GrapheneOS, whose memory allocator is slower than usual. ONNX Runtime allocates much more often than llama.cpp, so the first may be faster on other phones; that was not measured.
 - **Versions**: 2026-12-24, ONNX Runtime 1.31.1 for this library and for transformers.js 4.3.2-beta.4 in Node.js, llama.cpp 489b7443e, and whisper.cpp 1.9.6, built with its defaults for the computer, and with the dot product and 16-bit float instructions for the phone.
 
 ## Text generation
@@ -19,40 +19,49 @@ Tokens per second after the prompt:
 
 | Model | transformers.cpp | optimized | transformers.js | llama.cpp |
 |---|---:|---:|---:|---:|
-| SmolLM2 135M | 164 | 206 | 46.7 | 351 |
-| Gemma 3 270M | 219 | – | 71 | 221 |
-| LFM2 350M | 184 | – | 96.2 | 274 |
-| Qwen2.5 0.5B | 69.4 | 119 | 34.1 | 151 |
-| Qwen3.5 0.8B | 63.4 | – | 36.2 | 96.1 |
+| SmolLM2 135M | 174 | 215 | 44.4 | 363 |
+| Gemma 3 270M | 223 | – | 73.4 | 230 |
+| LFM2 350M | 219 | – | 101 | 279 |
+| Qwen2.5 0.5B | 69.7 | 122 | 34.5 | 145 |
+| Qwen3.5 0.8B | 65.8 | – | 36.2 | 102 |
 
 Tokens of the prompt per second:
 
 | Model | transformers.cpp | optimized | transformers.js | llama.cpp |
 |---|---:|---:|---:|---:|
-| SmolLM2 135M | 3671 | 3711 | 2651 | 4864 |
-| Gemma 3 270M | 5132 | – | 1623 | 5689 |
-| LFM2 350M | 2730 | – | 2566 | 3437 |
-| Qwen2.5 0.5B | 1850 | 1886 | 1149 | 2203 |
-| Qwen3.5 0.8B | 1235 | – | 387 | 1559 |
+| SmolLM2 135M | 4378 | 4246 | 2660 | 5159 |
+| Gemma 3 270M | 5256 | – | 1632 | 5453 |
+| LFM2 350M | 2675 | – | 2613 | 3521 |
+| Qwen2.5 0.5B | 1896 | 1911 | 1157 | 2295 |
+| Qwen3.5 0.8B | 1237 | – | 378 | 1496 |
 
 Peak memory:
 
 | Model | transformers.cpp | optimized | transformers.js | llama.cpp |
 |---|---:|---:|---:|---:|
-| SmolLM2 135M | 349 MB | 268 MB | 1335 MB | 238 MB |
-| Gemma 3 270M | 420 MB | – | 2986 MB | 382 MB |
-| LFM2 350M | 456 MB | – | 804 MB | 453 MB |
-| Qwen2.5 0.5B | 1395 MB | 684 MB | 3352 MB | 643 MB |
-| Qwen3.5 0.8B | 944 MB | – | 3395 MB | 916 MB |
+| SmolLM2 135M | 346 MB | 260 MB | 1340 MB | 237 MB |
+| Gemma 3 270M | 417 MB | – | 2954 MB | 380 MB |
+| LFM2 350M | 453 MB | – | 800 MB | 453 MB |
+| Qwen2.5 0.5B | 1391 MB | 681 MB | 3315 MB | 642 MB |
+| Qwen3.5 0.8B | 939 MB | – | 3406 MB | 916 MB |
 
 ## Text generation on a phone
 
 The same with a message of about 310 to 350 tokens.
 
-| Model | Tokens per second, transformers.cpp | llama.cpp | Of the prompt, transformers.cpp | llama.cpp |
-|---|---:|---:|---:|---:|
-| SmolLM2 135M | 63.8 | 120 | 616 | 685 |
-| LFM2 350M | 63.2 | 74.9 | 272 | 379 |
+Tokens per second after the prompt:
+
+| Model | transformers.cpp | optimized | llama.cpp |
+|---|---:|---:|---:|
+| SmolLM2 135M | 69.5 | 86.5 | 116 |
+| LFM2 350M | 60.4 | – | 73.2 |
+
+Tokens of the prompt per second:
+
+| Model | transformers.cpp | optimized | llama.cpp |
+|---|---:|---:|---:|
+| SmolLM2 135M | 589 | 542 | 686 |
+| LFM2 350M | 273 | – | 378 |
 
 ## Speech recognition
 
@@ -88,12 +97,12 @@ Peak memory:
 
 The same recording, also as RTFx.
 
-| Model | transformers.cpp | whisper.cpp |
-|---|---:|---:|
-| Whisper tiny | 18.3 | 7.6 |
-| Whisper tiny, 4 bits | 21.7 | 15.8 |
-| Whisper base | 8.2 | 3.3 |
-| Whisper base, 4 bits | 11 | 8.2 |
+| Model | transformers.cpp | optimized | whisper.cpp |
+|---|---:|---:|---:|
+| Whisper tiny | 15.3 | – | 6.7 |
+| Whisper tiny, 4 bits | 18.3 | 20.6 | 14.6 |
+| Whisper base | 6.3 | – | 2.8 |
+| Whisper base, 4 bits | 8.9 | 10.2 | 7.2 |
 
 ## Work around the model
 

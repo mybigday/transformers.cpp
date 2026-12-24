@@ -13,6 +13,11 @@ And with other logits:
   turned.onnx     growing, with a rotary embedding whose angles the graph computes
   table.onnx      the same for half of each head, with cosines from a table that is cut to the length of the cache
   sections.onnx   the same with positions in time, height and width, as Qwen2-VL
+  causal.onnx     growing, with its mask made in many steps, as models of transformers 4.40 to 4.50 have it
+  greater.onnx    the same in few steps
+  prefix.onnx     causal.onnx, but the first two tokens see each other
+  late.onnx       causal.onnx, but a token of the prompt sees the one after it
+  chosen.onnx     greater.onnx, but made with Where, and the first two tokens see each other
   uneven.onnx     table.onnx, but both halves of the table are not the same, so it is no rotary embedding
 """
 import os
@@ -79,6 +84,39 @@ def turn(g, kind, x, positions, total):
     return g("Concat", x, rest, axis=-1) if part else x
 
 
+MASKS = ("causal", "greater", "prefix", "late", "chosen")
+
+
+def added_mask(g, kind, ids, mask, x, k):
+    """What is added to the scores: 0 where a token sees another"""
+    lowest = float(np.finfo(np.float32).min)
+    size = lambda t, axis: g("Gather", g("Shape", t), axis)
+    past, length, total = size("past_key_values.0.key", 2), size(ids, 1), size(mask, 1)
+    columns = g("Range", 0, total, 1)
+    rows = g("Reshape", g("Range", past, g("Add", past, length), 1), [-1, 1])
+    if kind in ("prefix", "chosen"):
+        rows = g("Max", rows, 1)
+    after = g("Greater", columns, rows)
+    if kind == "chosen":
+        return g("Unsqueeze", g("Where", after, lowest, 0.0), [0, 1])
+    if kind == "greater":
+        return g("Mul", g("Unsqueeze", g("Unsqueeze", g("Cast", after, to=T.FLOAT), [0]), [1]), -1e4)
+    square = g("ConstantOfShape", g("Concat", g("Unsqueeze", length, [0]), g("Unsqueeze", total, [0]), axis=0), value=nh.from_array(np.array([lowest], np.float32)))
+    square = g("Mul", g("Trilu", square, 2 if kind == "late" else 1, upper=1) if kind != "prefix" else square, g("Cast", after, to=T.FLOAT))
+    every = lambda t: g("Where", g("Equal", t, [-1] * 4), [1] * 4, t)
+    whole = g("Expand", g("Unsqueeze", square, [0, 1]), every(g("Concat", g("Unsqueeze", size(ids, 0), [0]), [1], [-1], [-1], axis=0)))
+    first = lambda t, axis: g("Slice", t, [0], g("Unsqueeze", total, [0]), [axis], [1])
+    part = first(whole, 3)
+    both = g("Add", part, g("Cast", g("Unsqueeze", mask, [1, 2]), to=T.FLOAT))
+    new = g("Reshape", g("Expand", g("Where", g("Equal", both, 0.0), lowest, part), g("Shape", part)), g("Shape", both))
+    shape = every(g("Shape", both))
+    count = lambda axis: g("Range", 0, size(whole, axis), 1)
+    places = [g("Reshape", count(0), [-1, 1, 1, 1]), [[[0]]], g("Reshape", count(2), [-1, 1]), first(count(3), 0)]
+    places = [np.array(p) if isinstance(p, list) else p for p in places]
+    whole = g("ScatterND", whole, g("Concat", *(g("Unsqueeze", g("Expand", p, shape), [-1]) for p in places), axis=-1), new)
+    return g("Slice", whole, [0], g("Unsqueeze", size(k, 2), [0]), [3], [1])
+
+
 def decoder(kind):
     g = Graph()
     count = 1 if kind == "single" else "sequence_length"
@@ -138,13 +176,15 @@ def decoder(kind):
             total = g("Gather", g("Shape", k), 2)
             start = g("Sub", total, length)
         # A token sees those that are not after it, and not padding.
-        columns = g("Range", 0, total, 1)
-        rows = g("Unsqueeze", g("Range", start, g("Add", start, length), 1), [1])
-        sees = g("LessOrEqual", columns, rows)
-        if kind != "static":
-            sees = g("And", sees, g("Unsqueeze", g("Cast", mask, to=T.BOOL), [1, 2]))
+        if kind not in MASKS:
+            columns = g("Range", 0, total, 1)
+            rows = g("Unsqueeze", g("Range", start, g("Add", start, length), 1), [1])
+            sees = g("LessOrEqual", columns, rows)
+            if kind != "static":
+                sees = g("And", sees, g("Unsqueeze", g("Cast", mask, to=T.BOOL), [1, 2]))
         scores = g("Div", g("MatMul", q, g("Transpose", k, perm=[0, 1, 3, 2])), float(np.sqrt(SIZE)))
-        weights = g("Softmax", g("Where", sees, scores, -1e9), axis=-1)
+        scores = g("Add", scores, added_mask(g, kind, ids, mask, x, k)) if kind in MASKS else g("Where", sees, scores, -1e9)
+        weights = g("Softmax", scores, axis=-1)
         y = g("Reshape", g("Transpose", g("MatMul", weights, v), perm=[0, 2, 1, 3]), [0, 0, WIDTH])
     if kind == "state":
         past = g.input("past_recurrent.0", ["batch_size", WIDTH], T.FLOAT)
@@ -161,5 +201,5 @@ def decoder(kind):
         f.write(model.SerializeToString())
 
 
-for kind in ("growing", "combined", "shared", "told", "static", "scatter", "single", "state", *ROTARY):
+for kind in ("growing", "combined", "shared", "told", "static", "scatter", "single", "state", *ROTARY, *MASKS):
     decoder(kind)

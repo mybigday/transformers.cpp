@@ -258,12 +258,12 @@ int main(int argc, char ** argv) {
         const auto &  outputs = model->session("decoder").outputs();
         const bool    rotary  = name == "turned" || name == "table" || name == "sections" || name == "uneven";
         // Caches that grow are in place when their attention is one operator, which takes the whole mask.
-        const bool grows = name == "growing" || name == "single" || name == "state" || rotary, in_place = name == "shared" || name == "told" || name == "scatter" || (fused && grows);
+        const bool grows = name == "growing" || name == "causal" || name == "single" || name == "state" || rotary, in_place = name == "shared" || name == "told" || name == "scatter" || (fused && grows);
         CHECK((outputs[0].in_place == (in_place ? "past_key_values.0.key" : "") || outputs[0].name == "logits"));
         CHECK(outputs[0].in_place_masked == (fused && grows));
         const Decoder decoder(model, config);
         CHECK(decoder.max_length() == (name == "static" || name == "scatter" ? 24u : 32u));
-        CHECK(decoder.takes_padding() == (name == "growing" || name == "combined" || name == "scatter" || name == "single" || rotary));
+        CHECK(decoder.takes_padding() == (name == "growing" || name == "causal" || name == "combined" || name == "scatter" || name == "single" || rotary));
 
         std::vector<std::vector<float>> now;
         Test                            test{ name.c_str(), decoder, 1e-5, 32 };
@@ -293,6 +293,29 @@ int main(int argc, char ** argv) {
         std::printf("%s%s is ok\n", name.c_str(), fused ? ", fused," : "");
     };
     for (const bool fused : { false, true }) { // as written, and with attention as one operator
-        for (const char * name : { "growing", "combined", "shared", "told", "static", "scatter", "single", "state", "turned", "table", "sections", "uneven" }) check(name, fused);
+        for (const char * name : { "growing", "causal", "combined", "shared", "told", "static", "scatter", "single", "state", "turned", "table", "sections", "uneven" }) check(name, fused);
+    }
+    // Masks that show some later tokens, or no padding: attention as one operator must see the same.
+    for (const std::string name : { "greater", "prefix", "late", "chosen" }) {
+        SessionOptions plain;
+        plain.fuse_operators = false;
+        const auto a = backend->load(*source, name + ".onnx", plain), b = backend->load(*source, name + ".onnx");
+        for (const int64_t past : { 0, 3 }) {
+            ValueMap     in;
+            std::mt19937 random(7);
+            const int64_t length = past ? 1 : 6;
+            Tensor        ids(DType::i64, { 1, length }), places(DType::i64, { 1, length }), mask(DType::i64, { 1, past + length });
+            for (int64_t i = 0; i < length; ++i) ids.as<int64_t>()[i] = static_cast<int64_t>(random() % 32), places.as<int64_t>()[i] = past + i;
+            std::fill_n(mask.as<int64_t>(), past + length, 1);
+            in = { { "input_ids", make_value(ids) }, { "position_ids", make_value(places) }, { "attention_mask", make_value(mask) } };
+            for (const char * kind : { "key", "value" }) {
+                Tensor x(DType::f32, { 1, 2, past, 8 });
+                for (size_t i = 0; i < x.count(); ++i) x.as<float>()[i] = static_cast<float>(random() % 100) / 100;
+                in[std::string("past_key_values.0.") + kind] = make_value(x);
+            }
+            const Tensor x = a->run(in).at("logits")->to_cpu(), y = b->run(in).at("logits")->to_cpu(); // of all tokens
+            CHECK((x.shape() == Shape{ 1, length, 32 }) && x.shape() == y.shape());
+            CHECK(difference(copy(x), y.as<float>()) <= 1e-5);
+        }
     }
 }

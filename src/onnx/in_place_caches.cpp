@@ -37,7 +37,8 @@ std::map<std::string, InPlace> in_place_caches(const Blob & model) {
     for (const auto & node : graph.nodes) {
         const auto pairs = pairs_of(node);
         if (!pairs) continue;
-        const bool masked = !flag(node, "causal", true) && node.inputs.size() > 10 && !node.inputs[10].empty(); // the mask of the graph is all that there is
+        // Whether the mask of the graph is all that there is. With `causal`, that is so when fuse_attention made the lengths, which cover all.
+        const bool masked = node.inputs.size() > 10 && !node.inputs[10].empty() && (!flag(node, "causal", true) || node.inputs[5].rfind("tfcpp/attention/lengths", 0) == 0);
         bool       usable = true;
         for (size_t i = 0; i < pairs->count; ++i) {
             const std::string & past = node.inputs[pairs->input + i], & present = node.outputs[pairs->output + i];

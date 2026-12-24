@@ -155,6 +155,10 @@ def language(model):
     return ["--language", "en"] if model.startswith("whisper") else []  # the others take none
 
 
+def improves(model, dtype):
+    return dtype == "q4" and model.startswith("whisper")  # `tfcpp optimize` changes these
+
+
 def add_speech(results, name, label, metric, out):
     results.add(name, label, metric, [float(x) for x in re.findall(r"([\d.]+) times as fast", out)[1:]])
     found = re.search(r'"text":("(?:[^"\\]|\\.)*")', out)
@@ -166,7 +170,7 @@ def speech(config, results):
     models = Path(config["models"])
     for name, model, dtype, ggml in SPEECH:
         ours = lambda directory: [BUILD / "tests/transcribe", directory, config["audio"], "--dtype", dtype, "--threads", THREADS, "--repeat", RUNS + 1, *language(model)]
-        improve = dtype == "q4" and model.startswith("whisper")  # `tfcpp optimize` changes these
+        improve = improves(model, dtype)
         for _ in range(ROUNDS):
             for label, command, env in [
                 (OURS, ours(models / model), None),
@@ -234,15 +238,18 @@ def phone(config, results):
     question = prompt(PHONE_WORDS)
     with on_phone(phone) as (push, shell):
         push(Path(phone["build"]) / "tests/generate", phone["onnxruntime"], *files_in(phone["llama.cpp"]))
-        for name, onnx, gguf, _ in PHONE:
+        for name, onnx, gguf, optimize in PHONE:
             push(Path(config["models"]) / onnx, to=onnx)
+            if optimize:
+                push(optimized(config, onnx), to=f"{onnx}-optimized")
             push(Path(config["gguf"]) / f"{gguf}-Q4_0.gguf")
         for _ in range(ROUNDS):  # all models in each round, as a phone gets slower while it is warm
-            for name, onnx, gguf, _ in PHONE:
-                out = shell(f"TFCPP_ORT_LIBRARY=./libonnxruntime.so ./generate {onnx} --dtype q4 --greedy --quiet --tokens {TOKENS} --threads {PHONE_THREADS} --repeat {RUNS + 1} '{question}'")
-                length, before, after = speeds(out)
-                results.add(name, OURS, "phone generation", after)
-                results.add(name, OURS, "phone prompt", before)
+            for name, onnx, gguf, optimize in PHONE:
+                for label, model in [(OURS, onnx), *([(OPTIMIZED, f"{onnx}-optimized")] if optimize else [])]:
+                    out = shell(f"TFCPP_ORT_LIBRARY=./libonnxruntime.so ./generate {model} --dtype q4 --greedy --quiet --tokens {TOKENS} --threads {PHONE_THREADS} --repeat {RUNS + 1} '{question}'")
+                    length, before, after = speeds(out)
+                    results.add(name, label, "phone generation", after)
+                    results.add(name, label, "phone prompt", before)
                 bench = f"LD_LIBRARY_PATH=. ./llama-bench -m {gguf}-Q4_0.gguf -t {PHONE_THREADS} -ngl 0 -r {RUNS} -o json"
                 results.add(name, LLAMA, "phone generation", llama_speeds(shell(f"{bench} -p 0 -n {TOKENS} -d {length}")))
                 results.add(name, LLAMA, "phone prompt", llama_speeds(shell(f"{bench} -p {length} -n 0")))
@@ -259,12 +266,14 @@ def phone_speech(config, results):
         push(config["audio"], to="audio.wav")
         for model in dict.fromkeys(m for _, m, _, _ in PHONE_SPEECH):
             push(Path(config["models"]) / model, to=model)
+            push(optimized(config, model), to=f"{model}-optimized")
         for *_, ggml in PHONE_SPEECH:
             push(Path(config["ggml"]) / f"{ggml}.bin")
         for _ in range(ROUNDS):
             for name, model, dtype, ggml in PHONE_SPEECH:
                 options = " ".join(map(str, ["--dtype", dtype, "--threads", PHONE_THREADS, "--repeat", RUNS + 1, *language(model)]))
-                add_speech(results, name, OURS, "phone speech", shell(f"TFCPP_ORT_LIBRARY=./libonnxruntime.so ./transcribe {model} audio.wav {options}"))
+                for label, files in [(OURS, model), *([(OPTIMIZED, f"{model}-optimized")] if improves(model, dtype) else [])]:
+                    add_speech(results, name, label, "phone speech", shell(f"TFCPP_ORT_LIBRARY=./libonnxruntime.so ./transcribe {files} audio.wav {options}"))
                 add_speech(results, name, WHISPER, "phone speech", shell(f"LD_LIBRARY_PATH=. ./transcribe_whisper_cpp {ggml}.bin audio.wav {PHONE_THREADS} {RUNS + 1}"))
     print("\nPhone: RTFx, seconds of audio per second")
     results.table("phone speech", "Model")

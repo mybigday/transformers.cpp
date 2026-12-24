@@ -1,6 +1,7 @@
 #include "onnx/rewrites/attention_fusion.h"
 
 #include "onnx/graph_values.h"
+#include "onnx/rewrites/causal_mask.h"
 
 #include <algorithm>
 #include <cmath>
@@ -371,6 +372,7 @@ public:
         prelude_.clear();
         rotations_.clear();
         constants_.clear();
+        causal_.clear();
         RotationMatcher rotary(scope, read_);
         std::vector<Attention> all;
         std::set<std::string>  replaced;
@@ -538,7 +540,8 @@ private:
         if (a.grouped) {
             const std::string k = joined(scope, matcher, rotary, a.k, a.kv_heads, prefix + "k"), v = joined(scope, matcher, rotary, a.v, a.kv_heads, prefix + "v");
             put_integer(attributes, "kv_num_heads", a.kv_heads);
-            put_integer(attributes, "causal", 0); // the mask says it
+            // The mask says what is seen. With 1, ONNX Runtime skips later tokens too, and has faster code.
+            put_integer(attributes, "causal", causal(scope, a));
             if (a.softcap > 0) put_float(attributes, "softcap", static_cast<float>(a.softcap));
             const Lengths & l = lengths_of(scope, a, q);
             for (const auto * present : { &a.present_key, &a.present_value }) {
@@ -576,6 +579,15 @@ private:
         } else if (a.joined.empty()) {
             put("Reshape", { out, list({ 0, 0, a.heads, -1 }) }, { a.output });
         }
+    }
+
+    bool causal(const Scope & scope, const Attention & a) {
+        if (a.past_key.empty() || a.biases.size() != 1 || !a.lowest.empty()) return false;
+        const auto & b = a.biases[0];
+        if (!b.condition.empty() || !b.scales.empty()) return false;
+        const auto [it, added] = causal_.try_emplace(a.past_key + "|" + uncut(scope, b.name));
+        if (added) it->second = CausalMask(scope, a.past_key).hides_later(b.name);
+        return it->second;
     }
 
     struct Lengths {
@@ -775,6 +787,7 @@ private:
     size_t                             found_  = 0;
     size_t                             scopes_ = 0;
     std::map<std::string, Lengths>     prelude_;
+    std::map<std::string, bool>        causal_; // by the past and the mask
     std::map<std::string, Angles>      rotations_;
     std::vector<GraphNode>                  added_;
     std::map<std::string, std::string> constants_;

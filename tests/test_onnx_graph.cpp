@@ -7,6 +7,7 @@
 #include "onnx/in_place_caches.h"
 #include "onnx/proto.h"
 #include "onnx/quantization.h"
+#include "onnx/main_graph.h"
 #include "onnx/rewrites/attention_fusion.h"
 #include "onnx/rewrites/linear_attention_fusion.h"
 #include "onnx/rewrites/lm_head_quantization.h"
@@ -112,6 +113,17 @@ size_t unread(const std::string & model) {
     return static_cast<size_t>(std::count_if(made.begin(), made.end(), [&](const std::string & name) { return !read.count(name); }));
 }
 
+// Whether GroupQueryAttention may skip later tokens
+bool told_causal(const std::string & model) {
+    const auto   blob = blob_of(model);
+    onnx::Reader in(*blob);
+    for (const auto & n : onnx::read_main_graph(in).nodes) {
+        const auto * causal = n.type == "GroupQueryAttention" ? n.attribute("causal") : nullptr;
+        if (causal) return causal->integer != 0;
+    }
+    return false;
+}
+
 void test_attention() {
     const auto count = [](const std::string & model, const std::string & type) {
         const std::string field = "\x22" + std::string(1, static_cast<char>(type.size())) + type; // op_type
@@ -120,7 +132,7 @@ void test_attention() {
         return out;
     };
     std::mt19937 random(3);
-    for (const std::string name : { "growing", "combined", "single", "state", "static", "shared", "turned", "table", "sections", "uneven" }) {
+    for (const std::string name : { "growing", "combined", "single", "state", "static", "shared", "turned", "table", "sections", "uneven", "causal", "greater", "prefix", "late", "chosen" }) {
         const auto        model = open_file(FIXTURES "/generation/" + name + ".onnx");
         const std::string good  = model->text();
         const auto        fused = onnx::fuse_attention(*model);
@@ -129,6 +141,7 @@ void test_attention() {
             CHECK(count(*fused, "Softmax") == 0 && count(*fused, "GroupQueryAttention") + count(*fused, "MultiHeadAttention") == count(good, "Softmax"));
             CHECK(count(*fused, "RotaryEmbedding") == (name == "turned" || name == "table" || name == "sections" ? 2u : 0u));
             CHECK(!onnx::fuse_attention(*blob_of(*fused)));
+            CHECK(told_causal(*fused) == (name == "causal" || name == "greater")); // the masks of the others show later tokens, or are not known
             CHECK(unread(*fused) == 0); // ONNX Runtime prints a warning for each
         }
         for (int i = 0; i < 500; ++i) {

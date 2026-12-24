@@ -202,6 +202,13 @@ std::optional<Numbers> Scope::numbers(const std::string & name, int depth) const
     return std::nullopt;
 }
 
+std::optional<double> Scope::filled(const Operator & node) const {
+    const Attribute * v = node.attribute("value");
+    if (!v) return 0.0;
+    const auto x = v->tensor ? read_numbers(in_, v->tensor->body, v->tensor->end) : std::nullopt;
+    return x && x->size() == 1 ? (*x)[0] : std::nullopt;
+}
+
 std::optional<double> Scope::number(const std::string & name, int depth) const {
     const auto x = numbers(name, depth);
     return x && x->size() == 1 ? (*x)[0] : std::nullopt;

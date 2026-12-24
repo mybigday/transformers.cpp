@@ -47,6 +47,9 @@ public:
 
     std::optional<double> number(const std::string & name, int depth = 0) const;
 
+    // What a node ConstantOfShape repeats
+    std::optional<double> filled(const Operator & node) const;
+
     // The shape of a tensor. Nothing when the number of its dimensions is not known.
     std::optional<Sizes> sizes(const std::string & name, int depth = 0) const;
 
