@@ -89,6 +89,26 @@ void check_faster(Backend & backend, const ModelSource & fixtures, const std::fi
     }
 }
 
+// One transposition of the token embeddings for both branches gives the same logits as one in each.
+void check_transposed(Backend & backend, const std::filesystem::path & dir) {
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy_file(FIXTURES "/merged.graph", dir / "merged.onnx");
+    std::ofstream(dir / "tied.onnx_data", std::ios::binary) << tied_data();
+    const auto     source = open_model(dir);
+    SessionOptions plain;
+    plain.fuse_operators = false;
+    const auto a = backend.load(*source, "merged.onnx", plain), b = backend.load(*source, "merged.onnx");
+    for (const bool yes : { true, false }) {
+        ValueMap in{ { "ids", make_value(Tensor::from<int64_t>(DType::i64, { 1, 4 }, { 0, 4999, 63, 7 })) } };
+        Tensor t(DType::boolean, {});
+        t.as<uint8_t>()[0] = yes;
+        in["yes"]          = make_value(t);
+        const Tensor x = a->run(in).at("logits")->to_cpu(), y = b->run(in).at("logits")->to_cpu();
+        CHECK((x.shape() == Shape{ 1, 4, 5000 }) && x.shape() == y.shape());
+        for (size_t i = 0; i < x.count(); ++i) CHECK(std::abs(x.as<float>()[i] - y.as<float>()[i]) <= 1e-5f * std::max(1.0f, std::abs(x.as<float>()[i])));
+    }
+}
+
 // The logits with 8 bits are close to those before.
 void check_optimized(Backend & backend, const std::filesystem::path & dir) {
     const auto repo = dir / "head";
@@ -168,6 +188,7 @@ int main() {
     TempDir    tmp;
     fs::create_directories(tmp.path / "faster");
     check_faster(*backend, *open_model(FIXTURES), tmp.path / "faster");
+    check_transposed(*backend, tmp.path / "transposed");
     check_optimized(*backend, tmp.path);
     const auto dir  = open_directory(FIXTURES);
     const auto path = tmp.path / fs::u8path("\xe6\xa8\xa1\xe5\x9e\x8b.gtuf"); // not ASCII, on purpose

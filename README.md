@@ -5,7 +5,7 @@ Run [transformers.js](https://github.com/huggingface/transformers.js) models nat
 - **One interface for each task**, whatever the model is, with the task names and options of Hugging Face `transformers`.
 - **Your choice of runtime**: ONNX Runtime or LiteRT, on a desktop, a phone or a web page. It is loaded at run time and not part of the build.
 - **Models as they are**: a repo directory, the same repo in one [`.gtuf` file](docs/gtuf.md), or a `.litertlm` file. Weights are mapped in place, not extracted.
-- **Fast and small in memory**: see the [benchmarks](docs/benchmarks.md) next to transformers.js and llama.cpp.
+- **Fast and small in memory**: see the [benchmarks](docs/benchmarks.md) next to transformers.js, llama.cpp and whisper.cpp.
 
 The project is young, and its API can still change.
 

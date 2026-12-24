@@ -22,6 +22,7 @@ As it loads an ONNX model, the library changes its graph only in ways that compu
 - **Attention**: many exports write it out as dozens of nodes, and ONNX Runtime joins them only for CUDA. On the CPU, the library puts `GroupQueryAttention` or `MultiHeadAttention` there. This works for text models such as Qwen2.5, TinyLlama, OLMo, EXAONE, Phi-1.5, StableLM, GPT-2 and Whisper, and for many encoders.
 - **Rotary embeddings**: `RotaryEmbedding`, where the graph turns queries and keys step by step, and it can be proven that the operator does the same.
 - **Linear attention**: `LinearAttention` in place of the loop over the tokens in models such as Qwen3.5.
+- **Transposed weights**: decoders with a branch for the first step and one for the others, such as Whisper and T5, transpose the token embeddings in each. The library does it once for both, on the CPU, as ONNX Runtime would keep a copy for each.
 - **Logits**: only those of the last token of the prompt, where the model returns them for all.
 
 Text models gain the most. Encoders gain little speed, but large ones need less memory. In models with dynamic quantization (`q8`), rounding makes any difference in the last bits larger, so some of them can give another answer than without the changes; a tiny change of the input does the same.

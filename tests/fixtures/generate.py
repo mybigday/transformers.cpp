@@ -10,6 +10,7 @@ Every graph maps ids (int64 [n]) to rows of the same table w[i][j] = 100 * i + j
   tied.graph     token embeddings that also make the logits, 5000 x 64, and a 4 bit product between; an ONNX file with another name, as
                  its data, tied.onnx_data, is only written by the tests
   untied.graph   the same in both branches of an If, as in decoder_model_merged, with weights of their own for the logits, 40 x 5000
+  merged.graph   the same, but with logits from the token embeddings, which each branch transposes; it has the data of tied.graph
   context.onnx   nothing but a node that some provider has compiled into context.bin
 """
 import os
@@ -56,7 +57,7 @@ save("subgraph.onnx", [
     h.make_node("If", ["cond"], ["y"], then_branch=then, else_branch=other),
 ], [])
 
-def head(name, tied):
+def head(name, tied, branches):
     size = 64 if tied else 40
     def outside(name, shape, at):
         t = T(name=name, data_type=T.FLOAT, dims=shape, data_location=T.EXTERNAL)
@@ -73,6 +74,7 @@ def head(name, tied):
     ins, body = [h.make_tensor_value_info("ids", T.INT64, ["batch", "length"])], nodes("")
     if not tied:
         tensors.append(outside("head", [size, 5000], 4 * 5000 * 64))
+    if branches:
         ins.append(h.make_tensor_value_info("yes", T.BOOL, []))
         branch = lambda p: h.make_graph(nodes(p), p, [], [row(p + "logits")])
         body = [h.make_node("If", ["yes"], ["logits"], then_branch=branch("then/"), else_branch=branch("else/"))]
@@ -82,8 +84,9 @@ def head(name, tied):
         f.write(m.SerializeToString())
 
 
-head("tied.graph", True)
-head("untied.graph", False)
+head("tied.graph", True, False)
+head("untied.graph", False, True)
+head("merged.graph", True, True)
 
 compiled = h.make_node("EPContext", ["ids"], ["y"], domain="com.microsoft", embed_mode=0, ep_cache_context="./context.bin", source="QNN")
 save("context.onnx", [compiled], [])

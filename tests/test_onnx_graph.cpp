@@ -11,6 +11,7 @@
 #include "onnx/rewrites/linear_attention_fusion.h"
 #include "onnx/rewrites/lm_head_quantization.h"
 #include "onnx/rewrites/matmul_accuracy_level.h"
+#include "onnx/rewrites/transposed_weights.h"
 #include "transformers/gtuf.h"
 #include "transformers/optimize.h"
 
@@ -145,6 +146,30 @@ void test_attention() {
     }
 }
 
+void test_transposed_weights() {
+    const auto count = [](const std::string & model, const std::string & text) {
+        size_t n = 0;
+        for (size_t at = 0; (at = model.find(text, at)) != std::string::npos; at += text.size()) ++n;
+        return n;
+    };
+    const std::string turn = "\"\x09Transpose";
+    const std::string merged = open_file(FIXTURES "/merged.graph")->text();
+    const auto        out    = onnx::share_transposed_weights(*blob_of(merged));
+    CHECK(out && count(merged, turn) == 2 && count(*out, turn) == 1); // one in each branch before
+    CHECK(unread(*out) == unread(merged));
+    CHECK(!onnx::share_transposed_weights(*blob_of(*out)));
+    for (const char * name : { "/tied.graph", "/untied.graph" }) CHECK(!onnx::share_transposed_weights(*open_file(std::string(FIXTURES) + name)));
+    std::mt19937 random(5);
+    for (int i = 0; i < 500; ++i) {
+        std::string bad = merged.substr(0, i % 3 ? merged.size() : random() % merged.size());
+        for (int k = 0; k < 3 && !bad.empty(); ++k) bad[random() % bad.size()] = static_cast<char>(random());
+        try {
+            onnx::share_transposed_weights(*blob_of(bad));
+        } catch (const Error &) {
+        }
+    }
+}
+
 void test_optimize() {
     TempDir    tmp;
     const auto repo = tmp.path / "repo";
@@ -269,6 +294,7 @@ void test_scales() {
 int main() {
     test_rewrite();
     test_attention();
+    test_transposed_weights();
     test_optimize();
     test_contexts();
     test_scales();

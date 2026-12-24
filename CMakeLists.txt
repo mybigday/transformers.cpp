@@ -53,6 +53,7 @@ add_library(transformers STATIC
     src/onnx/rewrites/lm_head_quantization.cpp
     src/onnx/rewrites/matmul_accuracy_level.cpp
     src/onnx/rewrites/rotary_embedding.cpp
+    src/onnx/rewrites/transposed_weights.cpp
     src/source/blob_samples.cpp
     src/source/graph_formats.cpp
     src/source/gtuf.cpp

@@ -8,6 +8,7 @@
 #include "onnx/rewrites/last_position_logits.h"
 #include "onnx/rewrites/linear_attention_fusion.h"
 #include "onnx/rewrites/matmul_accuracy_level.h"
+#include "onnx/rewrites/transposed_weights.h"
 #include "source/extract.h"
 #include "transformers/error.h"
 #include "transformers/stop.h"
@@ -400,6 +401,8 @@ public:
             for (const auto & ep : options.providers) {
                 if (ep.name != "CPU") so.AppendExecutionProvider(ep.name, { ep.options.begin(), ep.options.end() });
             }
+            // Planning the memory of a run by its shapes takes more of it on the CPU, and is not faster.
+            if (std::all_of(options.providers.begin(), options.providers.end(), [](const auto & p) { return p.name == "CPU"; })) so.DisableMemPattern();
             for (const auto & [key, value] : options.config) so.AddConfigEntry(key.c_str(), value.c_str());
             std::string changed; // `model` may point to it
             if (const auto contexts = onnx::context_files(*model); !contexts.empty() && !options.config.count(kOrtSessionOptionEpContextFilePath)) {
@@ -441,7 +444,7 @@ private:
     struct Changes {
         int  accuracy_level   = 0;
         bool linear_attention = false;
-        bool attention        = false;
+        bool attention        = false; // and other changes that were only tested on the CPU
     };
 
     std::shared_ptr<Ort::Session> open_session(const void * model, size_t size, const Ort::SessionOptions & so, const Changes & changes) const {
@@ -476,7 +479,10 @@ private:
         const auto apply = [&](const auto & rewrite) {
             if (auto changed = rewrite(*memory_blob(model.data(), model.size()))) model = std::move(*changed);
         };
-        if (changes.attention) apply([&](const Blob & graph) { return onnx::fuse_attention(graph, read); });
+        if (changes.attention) {
+            apply([&](const Blob & graph) { return onnx::fuse_attention(graph, read); });
+            apply(onnx::share_transposed_weights);
+        }
         if (changes.linear_attention) apply(onnx::fuse_linear_attention);
         apply([&](const Blob & graph) { return onnx::set_accuracy_level(graph, changes.accuracy_level); });
         if (!last.empty()) {
