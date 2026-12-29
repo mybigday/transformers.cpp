@@ -1,5 +1,6 @@
 #include "core/register.h"
 #include "models/common/text_to_audio.h"
+#include "transformers/voices.h"
 #include "utils/string.h"
 #include "utils/unicode.h"
 
@@ -46,7 +47,7 @@ public:
         auto options      = given.with_defaults(defaults_);
         if (!options.max_new_tokens && !options.max_length) options.max_new_tokens = std::clamp<size_t>(ids.count() * 24, 256, 1536); // so that it does not babble on
 
-        const ValueMap & voice = voice_of(given);
+        const ValueMap   voice = voice_of(given);
         const Tensor     heard = to_float(*voice.at("audio_features"));
         ValueMap         context;
         std::vector<int64_t> positions(ids.count());
@@ -73,6 +74,11 @@ public:
         ValueMap values         = voice;
         values["speech_tokens"] = make_value(to_integers(DType::i64, { 1, static_cast<int64_t>(speech.size()) }, speech));
         return to_audio(*graphs_->run("speech_decoder", values).at("waveform"), kRate);
+    }
+
+    int      speaker_sampling_rate() const override { return kRate; }
+    ValueMap encode_speaker(const Audio & audio) override {
+        return graphs_->run("speech_encoder", { { "audio_values", make_value(Tensor::from(DType::f32, { 1, static_cast<int64_t>(audio.samples.size()) }, audio.samples)) } });
     }
 
 private:
@@ -107,12 +113,20 @@ private:
     }
 
     // What the model makes of the recording, which takes a while; kept for the next call with the same one
-    const ValueMap & voice_of(const TextToAudio::Options & options) {
-        if (!options.speaker_audio || options.speaker_audio->samples.empty()) throw Error("the model needs a voice: set speaker_audio");
+    ValueMap voice_of(const TextToAudio::Options & options) {
+        if (options.prepared_speaker) {
+            ValueMap out;
+            for (const auto & [name, value] : options.prepared_speaker->values()) out[name] = make_value(value);
+            for (const char * name : { "audio_features", "audio_tokens" }) {
+                if (!out.count(name)) throw Error(std::string("the speaker has no '") + name + "'");
+            }
+            return out;
+        }
+        if (!options.speaker_audio || options.speaker_audio->samples.empty()) throw Error("the model needs a voice: set speaker_audio or prepared_speaker");
         const Audio & audio = *options.speaker_audio;
         if (audio.sampling_rate != kRate) throw Error("speaker_audio must have " + std::to_string(kRate) + " samples per second, not " + std::to_string(audio.sampling_rate));
         if (voice_.empty() || heard_ != audio.samples) {
-            voice_ = graphs_->run("speech_encoder", { { "audio_values", make_value(Tensor::from(DType::f32, { 1, static_cast<int64_t>(audio.samples.size()) }, audio.samples)) } });
+            voice_ = encode_speaker(audio);
             heard_ = audio.samples;
         }
         return voice_;

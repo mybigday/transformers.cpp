@@ -415,6 +415,7 @@ export class Runtime {
       }
     }
     return Object.assign(run, {
+      createSpeaker: (recording) => run(recording, { create_speaker: true }),
       stream: (sampling_rate, options) => this.#stream(pointer, sampling_rate, options),
       release: () => this.#free('_tfcpp_pipeline_release', pointer),
     })

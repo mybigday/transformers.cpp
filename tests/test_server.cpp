@@ -182,13 +182,13 @@ void test_speech(const std::filesystem::path & dir) {
     const auto           own = open_directory(dir / "own");
     const Voices         voices(*open_directory(dir / "voices"), own.get());
     TextToAudio::Options options;
-    voices.choose("a", options);
+    choose_voice(voices, "a", options);
     CHECK(options.speaker_embeddings == std::vector<float>({ 1, 2 }));
-    voices.choose("b", options);
+    choose_voice(voices, "b", options);
     CHECK(options.speaker["text"] == "x");
-    CHECK_API_ERROR(voices.choose("alloy", options), 400, "only: a, b");
-    CHECK_API_ERROR(voices.choose("", options), 400, "'voice' is missing");
-    Voices().choose("alloy", options); // a model with one voice
+    CHECK_API_ERROR(choose_voice(voices, "alloy", options), 400, "only: a, b");
+    CHECK_API_ERROR(choose_voice(voices, "", options), 400, "'voice' is missing");
+    choose_voice(Voices(), "alloy", options); // a model with one voice
 
     const std::vector<std::pair<std::string, Phonemizer>> phonemizers{ { "en-us", [](const std::string &) { return "1"; } }, { "fr", [](const std::string &) { return "2"; } } };
     CHECK((*phonemizer_for(phonemizers, "", "alloy"))("") == "1" && (*phonemizer_for(phonemizers, "", "ff_siwis"))("") == "2" && (*phonemizer_for(phonemizers, "fr", ""))("") == "2" && !phonemizer_for({}, "fr", ""));

@@ -299,9 +299,22 @@ class Pipeline(_Handle):
         `on_text(text, index)`. `stop` ends the run from another thread: tasks that make text return what they have until then, and others
         raise Cancelled. The other options are those of transformers, such as `max_new_tokens` and `top_k`.
         """
+        return self._run(inputs, self.task, on_text, stop, options)
+
+    def create_speaker(self, recording: Any, *, stop: Stop | None = None) -> bytes:
+        """What a model for text to audio makes of a recording: the option `speaker` of later calls, which then need not listen to it again.
+
+        `recording` is a path or {"data": samples, "sampling_rate": rate}. The bytes are a file, for this model only, in every dtype.
+        Chatterbox can do this; others raise an Error.
+        """
+        if self.task != "text-to-audio":
+            raise TypeError("only text-to-audio has speakers")
+        return self._run(Path(recording) if isinstance(recording, str) else recording, None, None, stop, {"create_speaker": True}).tobytes()
+
+    def _run(self, inputs, files_of, on_text, stop, options):
         batch = isinstance(inputs, (list, tuple)) and not _is_chat(inputs)
         data: list[np.ndarray] = []
-        given = dump([pack(_with_files(self.task, one), data) for one in (inputs if batch else [inputs])])
+        given = dump([pack(_with_files(files_of, one), data) for one in (inputs if batch else [inputs])])
         # The library always calls back, as this is where Python sees Ctrl+C.
         packed = dump({**pack_options({key: value for key, value in options.items() if value is not None}, data), "on_text": 1})
         failed: list[BaseException] = []

@@ -90,7 +90,7 @@ if(TFCPP_PIPELINES)
     include(cmake/registration.cmake)
     # A new file is picked up by itself; see src/core/register.h.
     file(GLOB_RECURSE tokenizer_sources RELATIVE "${PROJECT_SOURCE_DIR}" CONFIGURE_DEPENDS src/tokenizer/*.cpp src/utils/unicode.cpp)
-    file(GLOB_RECURSE pipeline_sources RELATIVE "${PROJECT_SOURCE_DIR}" CONFIGURE_DEPENDS src/math/*.cpp src/models/*.cpp src/pipeline/*.cpp src/processor/*.cpp src/utils/tensor_conversion.cpp)
+    file(GLOB_RECURSE pipeline_sources RELATIVE "${PROJECT_SOURCE_DIR}" CONFIGURE_DEPENDS src/math/*.cpp src/models/*.cpp src/pipeline/*.cpp src/processor/*.cpp src/utils/safetensors.cpp src/utils/tensor_conversion.cpp)
     list(REMOVE_ITEM pipeline_sources src/math/block_quantize.cpp) # in transformers
 
     add_subdirectory(third_party/jinja)

@@ -34,6 +34,17 @@ export async function native(options: RuntimeOptions) {
   // @ts-expect-error
   await label({ $file: 'a.png' })
 
+  const speak = await model.pipeline('text-to-audio')
+  const speaker = await speak.createSpeaker({ $file: 'a.wav' }, { path: 'a.speaker' })
+  same<typeof speaker, Uint8Array>(true)
+  await speak('Hello', { speaker, seed: 1 } as object)
+  await speak('Hello', { speaker: { $file: 'a.speaker' }, exaggeration: 0.7 })
+  await speak('Hello', { voice: 'af_heart' })
+  // @ts-expect-error
+  await speak('Hello', { speaker: 'af_heart' })
+  // @ts-expect-error
+  transcribe.createSpeaker({ $file: 'a.wav' })
+
   // Names that a program may write itself
   const any: Pipeline = transcribe
   const given: FileInput = { $file: 'a.wav' }
@@ -71,7 +82,11 @@ export async function page(image: ImageData, mine: MyMessage[]) {
 
   const describe = await model.pipeline('image-text-to-text')
   await describe({ messages: [{ role: 'user', content: [{ type: 'image' }, { type: 'text', text: 'What is it?' }] }], images: [image], add_generation_prompt: true })
-  await (await model.pipeline('text-to-audio'))('Hello', { speaker_embeddings: new Float32Array(1), seed: undefined } as object)
+  const speak = await model.pipeline('text-to-audio')
+  await speak('Hello', { speaker_embeddings: new Float32Array(1) })
+  await speak('Hello', { speaker: await speak.createSpeaker({ data: new Float32Array(1), sampling_rate: 24000 }) })
+  // @ts-expect-error: there are no files
+  await speak('Hello', { speaker: { $file: 'a.speaker' } })
 
   const decide = await model.pipeline('decision')
   const { answers } = await decide({ state: 'text', questions: { ok: { type: 'noul', instructions: 'Is it?' }, level: { type: 'score', instructions: 'How?', criteria: ['a', 'b'] } } })

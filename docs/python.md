@@ -43,6 +43,20 @@ for event in stream.push(samples)["events"]:  # an array of any length
 stream.finish()
 ```
 
+## Voices
+
+```python
+speak = pipeline("text-to-audio", "/models/Kokoro-82M-v1.0-ONNX")
+speak("Hello there.", voice="af_heart")  # a file in voices/ of the model
+
+# Chatterbox speaks like a recording. Listening to it takes a while, so do that once for a voice that is used again.
+speaker = speak.create_speaker("amy.wav")
+Path("amy.speaker").write_bytes(speaker)
+speak("Hello there.", speaker=speaker)  # or speaker=Path("amy.speaker")
+```
+
+A speaker is for the model that made it, in any dtype.
+
 ## The runtime
 
 The package uses the library of [onnxruntime](https://pypi.org/project/onnxruntime/) 1.31 or later when it is installed, or that of [ai-edge-litert](https://pypi.org/project/ai-edge-litert/) for `runtime="litert"`. A `Runtime` takes another one, and loads execution providers that are libraries of their own:

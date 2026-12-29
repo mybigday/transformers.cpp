@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 
 // The pipelines for languages that are not C++. Inputs, options and outputs are JSON, with the names that transformers uses. What
 // is large stays outside: {"$data": id, "size": bytes} stands for the bytes of a typed array, and {"$tensor": id} for a tensor.
@@ -27,13 +28,17 @@ public:
     /// Files that the binding can read by itself: {"$file": path}
     virtual Image image_file(const Ordered & file);
     virtual Audio audio_file(const Ordered & file, int sampling_rate);
+    virtual BlobPtr file(const Ordered & file); ///< the bytes of another one
+    virtual Audio decode_audio(std::string_view file, int sampling_rate); ///< of a recording that comes with a model
 };
 
 class AnyPipeline {
 public:
     virtual ~AnyPipeline() = default;
 
-    /// `inputs` is a JSON array, and so is what it returns. Not to be called from several threads at once.
+    /// `inputs` is a JSON array, and so is what it returns. Not to be called from several threads at once. With the option
+    /// "create_speaker" of text to audio, the inputs are recordings, and each output is {"$data"}: a file for the option "speaker".
+    /// "path" also writes it there.
     virtual Ordered run(const Ordered & inputs, const nlohmann::json & options, Objects & objects) = 0;
 
     /// For voice activity detection; other tasks throw.

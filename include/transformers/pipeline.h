@@ -34,7 +34,22 @@ protected:
     ~Streams() = default;
 };
 
-template <class Task> class Pipeline : public Streams<Task> {
+/// Text to audio can also prepare a voice.
+template <class Task> class Speakers {};
+template <> class Speakers<TextToAudio> {
+public:
+    /// What the model makes of a recording, for TextToAudio::Options::prepared_speaker. It can be used many times, saved, and used
+    /// with every dtype of the same model (voices.h). Throws when the model does not speak like a recording. As run(), not to be called
+    /// from several threads at once.
+    virtual std::shared_ptr<const Speaker> create_speaker(const Audio & recording, const StopToken & stop = {});
+
+    virtual int speaker_sampling_rate() const { return 0; } ///< that recordings must have; 0 when the model takes none
+
+protected:
+    ~Speakers() = default;
+};
+
+template <class Task> class Pipeline : public Streams<Task>, public Speakers<Task> {
 public:
     using Input   = typename Task::Input;
     using Options = typename Task::Options;

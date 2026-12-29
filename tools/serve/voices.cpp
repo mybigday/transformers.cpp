@@ -3,52 +3,19 @@
 #include "api_error.h"
 #include "media.h"
 
-#include <cstring>
-#include <set>
+#include <map>
 
 namespace transformers::serve {
 
-namespace {
-
-constexpr int kRecordingRate = 24000; // what Chatterbox takes, the only model with recordings
-
-} // namespace
-
-Voices::Voices(const ModelSource & model, const ModelSource * own) {
-    static const std::set<std::string> known{ ".bin", ".wav", ".mp3", ".flac", ".json" };
-    const auto                         add = [&](const ModelSource & source, const std::string & dir) {
-        for (const auto & file : source.list()) {
-            if (file.name.compare(0, dir.size(), dir) != 0 || file.name.find('/', dir.size()) != std::string::npos) continue;
-            const std::string name = file.name.substr(dir.size());
-            const size_t      dot  = name.rfind('.');
-            if (dot == std::string::npos || !dot || !known.count(name.substr(dot))) continue;
-            files_[name.substr(0, dot)] = { name.substr(dot), source.get(file.name) };
-        }
-    };
-    if (auto file = model.find("default_voice.wav")) files_["default"] = { ".wav", std::move(file) };
-    add(model, "voices/");
-    if (own) add(*own, "");
-}
-
-void Voices::choose(const std::string & given, TextToAudio::Options & options) const {
-    if (files_.empty()) return;
+void choose_voice(const Voices & voices, const std::string & given, TextToAudio::Options & options, int sampling_rate) {
+    if (voices.empty()) return;
     const std::string name = given.empty() ? "default" : given;
-    const auto        it   = files_.find(name);
-    if (it == files_.end()) {
+    if (!voices.contains(name)) {
         std::string names;
-        for (const auto & file : files_) names += (names.empty() ? "" : ", ") + file.first;
+        for (const auto & one : voices.names()) names += (names.empty() ? "" : ", ") + one;
         throw ApiError(400, given.empty() ? "'voice' is missing; the model has: " + names : "there is no voice '" + given + "', only: " + names);
     }
-    const auto & [extension, file] = it->second;
-    const std::string data         = file->text();
-    if (extension == ".bin") {
-        options.speaker_embeddings.resize(data.size() / sizeof(float));
-        std::memcpy(options.speaker_embeddings.data(), data.data(), options.speaker_embeddings.size() * sizeof(float));
-    } else if (extension == ".json") {
-        options.speaker = nlohmann::json::parse(data);
-    } else {
-        options.speaker_audio = decode_audio(data, kRecordingRate);
-    }
+    voices.choose(name, options, sampling_rate, decode_audio);
 }
 
 const Phonemizer * phonemizer_for(const std::vector<std::pair<std::string, Phonemizer>> & by_language, const std::string & language, const std::string & voice) {

@@ -60,7 +60,8 @@ def pack(value, data):
 
 
 def pack_options(options, data):
-    """As pack(), for options, where an array is numbers and not an image"""
+    """As pack(), for options, where an array is numbers and not an image, and bytes are a speaker"""
+    options = {key: np.frombuffer(value, np.uint8) if isinstance(value, (bytes, bytearray, memoryview)) else value for key, value in options.items()}
     return {key: _array(value, data) if isinstance(value, np.ndarray) else pack(value, data) for key, value in options.items()}
 
 

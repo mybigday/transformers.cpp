@@ -49,7 +49,7 @@ Only tools of type `function` work, so there is no web or file search. `backgrou
 
 ## Voices
 
-`voice` is the name of a file in `voices/` of the repo, such as `af_heart` for Kokoro, or in the directory of `--voices`: numbers (`.bin`), a recording to speak like (`.wav`, for Chatterbox), or a speaker file of OuteTTS (`.json`). `default` is `default_voice.wav` of the repo. Models with one voice take any name.
+`voice` is the name of a file in `voices/` of the repo, such as `af_heart` for Kokoro, or in the directory of `--voices`: numbers (`.bin`), a recording to speak like (`.wav`, for Chatterbox), what was [made of one](speech.md#voices) (`.speaker`), or a speaker file of OuteTTS (`.json`). `default` is `default_voice.wav` of the repo. Models with one voice take any name.
 
 Some models read phonemes or pinyin and not letters. Name the data for that after the model:
 

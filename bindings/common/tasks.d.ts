@@ -152,19 +152,29 @@ export interface VoiceActivityOptions {
   speech_pad?: number
 }
 
-export interface TextToAudioOptions<File = never> extends GenerationOptions {
+/** The voice, in the way that the model wants it. Models with one voice, and those for music, need none. */
+export interface TextToAudioOptions<File = never, SpeakerFile = never> extends GenerationOptions {
+  /** One that comes with the model, by the name of its file in `voices/`, such as "af_heart" for Kokoro */
+  voice?: string
   /** The numbers of a voice file that comes with the model */
   speaker_embeddings?: Float32Array
   /** A few seconds of a recording */
   speaker_audio?: RawAudio | File
-  /** A speaker file of OuteTTS */
-  speaker?: object
+  /** What createSpeaker() returned, so that the model need not listen to the recording again; or a speaker of OuteTTS */
+  speaker?: Uint8Array | SpeakerFile | OuteTTSSpeaker
   /** For models that read phonemes: those of each text that the model asks for */
   phonemes?: Record<string, string>
   exaggeration?: number
   speed?: number
   num_inference_steps?: number
   guidance_scale?: number
+}
+
+/** As the outetts library writes it */
+export interface OuteTTSSpeaker {
+  text: string
+  words: object[]
+  [key: string]: any
 }
 
 // ---- what tasks return
@@ -327,7 +337,7 @@ export interface Tasks<File = never> {
 
   'automatic-speech-recognition': Of<RawAudio | File, SpeechRecognitionOptions, SpeechRecognitionOutput>
   'voice-activity-detection': Of<RawAudio | File, VoiceActivityOptions, VoiceActivityOutput>
-  'text-to-audio': Of<string, TextToAudioOptions<File>, RawAudio>
+  'text-to-audio': Of<string, TextToAudioOptions<File, [File] extends [never] ? never : { $file: string }>, RawAudio>
   'audio-classification': Of<RawAudio | File, { top_k?: number; multi_label?: boolean }, Label[]>
   'zero-shot-audio-classification': Of<RawAudio | File, ZeroShotOptions, Label[]>
 
@@ -402,11 +412,25 @@ interface Streams {
   stream(sampling_rate: number, options?: VoiceActivityOptions): Promise<SpeechStream>
 }
 
+interface Speakers<File, SpeakerOptions> {
+  /**
+   * What the model makes of a recording, to be used as the option `speaker` as often as wanted, also after it was saved as a file. It is
+   * for this model only, in every dtype. Chatterbox can do this; others reject.
+   */
+  createSpeaker(recording: RawAudio | File, options?: SpeakerOptions): Promise<Uint8Array>
+}
+
 /**
- * A function that runs a task. `Shared` are options that all tasks of a binding have. Only voice activity detection has stream(), so
- * that is optional when the task is `any`.
+ * A function that runs a task. `Shared` are options that all tasks of a binding have, and `SpeakerOptions` those of createSpeaker().
+ * Only voice activity detection has stream(), and only text to audio createSpeaker(), so these are optional when the task is `any`.
  */
-export type PipelineOf<T extends Task, File = never, Shared = {}> = Run<Tasks<File>[T]['input'], Tasks<File>[T]['options'] & Shared, Tasks<File>[T]['output']> & {
+export type PipelineOf<T extends Task, File = never, Shared = {}, SpeakerOptions = {}> = Run<Tasks<File>[T]['input'], Tasks<File>[T]['options'] & Shared, Tasks<File>[T]['output']> & {
   /** Frees it, when nothing runs any more */
   release(): Promise<void>
-} & (string extends T ? Partial<Streams> : [T] extends ['voice-activity-detection'] ? Streams : {})
+} & (string extends T
+    ? Partial<Streams & Speakers<File, SpeakerOptions>>
+    : [T] extends ['voice-activity-detection']
+      ? Streams
+      : [T] extends ['text-to-audio']
+        ? Speakers<File, SpeakerOptions>
+        : {})

@@ -2,6 +2,7 @@
 
 #include "transformers/error.h"
 #include "transformers/model.h"
+#include "transformers/voices.h"
 
 #include <algorithm>
 #include <type_traits>
@@ -23,6 +24,9 @@ struct Call {
     Objects & objects;
     Kept &    kept;
     int       sampling_rate; // of the model, for files
+
+    const Voices * voices       = nullptr; // for text to audio
+    int            speaker_rate = 0;
 };
 
 template <class T> void set(const json & options, const char * key, T & field) {
@@ -222,8 +226,20 @@ void options_of(const json & j, const Call &, AudioClassification::Options & o) 
 void options_of(const json & j, const Call & call, TextToAudio::Options & o) {
     static_cast<GenerationOptions &>(o) = GenerationOptions::from_json(j);
     if (const auto it = j.find("speaker_embeddings"); it != j.end() && !it->is_null()) o.speaker_embeddings = read_data<float>(*it, call);
-    if (const auto it = j.find("speaker_audio"); it != j.end() && !it->is_null()) from(Ordered(*it), o.speaker_audio.emplace(), call);
-    set(j, "speaker", o.speaker);
+    if (const auto it = j.find("speaker_audio"); it != j.end() && !it->is_null()) from(Ordered(*it), o.speaker_audio.emplace(), Call{ call.objects, call.kept, call.speaker_rate ? call.speaker_rate : call.sampling_rate });
+    if (const auto it = j.find("speaker"); it != j.end() && !it->is_null()) {
+        BlobPtr file;
+        if (it->contains("$data")) file = call.objects.read(*it);
+        else if (it->contains("$file")) file = call.objects.file(*it);
+        char first = 0;
+        if (file && file->size()) file->read(0, &first, 1);
+        if (!file) o.speaker = *it;
+        else if (first == '{') o.speaker = json::parse(file->text()); // of OuteTTS
+        else o.prepared_speaker = Speaker::load(file);
+    }
+    if (const auto it = j.find("voice"); it != j.end() && !it->is_null()) {
+        call.voices->choose(it->get<std::string>(), o, call.speaker_rate, [&](std::string_view file, int rate) { return call.objects.decode_audio(file, rate); });
+    }
     // Made before the call: {"<text>": "<phonemes>"} for each text that the model asks for
     if (const auto it = j.find("phonemes"); it != j.end() && it->is_object()) {
         o.phonemize = [known = it->get<std::map<std::string, std::string>>()](const std::string & text) {
@@ -325,10 +341,17 @@ template <class T> json to_json(const std::vector<T> & list, Objects & objects) 
 
 template <class Task> class PipelineOf final : public AnyPipeline {
 public:
-    PipelineOf(ModelSourcePtr model, std::shared_ptr<Backend> backend, const LoadOptions & options) : sampling_rate_(sampling_rate_of(*model)), pipeline_(pipeline<Task>(std::move(model), std::move(backend), options)) {}
+    PipelineOf(ModelSourcePtr model, std::shared_ptr<Backend> backend, const LoadOptions & options) : sampling_rate_(sampling_rate_of(*model)), voices_(voices_of(*model)), pipeline_(pipeline<Task>(std::move(model), std::move(backend), options)) {}
 
     Ordered run(const Ordered & inputs, const json & given, Objects & objects) override {
-        const Call                        call{ objects, kept_, sampling_rate_ };
+        Call call{ objects, kept_, sampling_rate_ };
+        if constexpr (std::is_same_v<Task, TextToAudio>) {
+            call.voices       = &voices_;
+            call.speaker_rate = pipeline_->speaker_sampling_rate();
+            if (given.value("create_speaker", false)) return create_speakers(inputs, given, call);
+        } else if (given.contains("create_speaker")) {
+            throw Error("only text-to-audio has speakers");
+        }
         std::vector<typename Task::Input> in;
         for (const auto & input : inputs) in.push_back(input_of<typename Task::Input>(input, call));
         typename Task::Options options;
@@ -348,7 +371,28 @@ public:
     }
 
 private:
+    static Voices voices_of(const ModelSource & model) {
+        if constexpr (std::is_same_v<Task, TextToAudio>) return Voices(model);
+        else return (void) model, Voices();
+    }
+
+    Ordered create_speakers(const Ordered & recordings, const json & given, const Call & call) {
+        const auto path = given.value("path", std::string());
+        if (!path.empty() && recordings.size() != 1) throw Error("a path is for one speaker");
+        Ordered out = Ordered::array();
+        for (const auto & recording : recordings) {
+            Audio audio;
+            from(recording, audio, Call{ call.objects, call.kept, call.speaker_rate ? call.speaker_rate : call.sampling_rate });
+            const auto speaker = pipeline_->create_speaker(audio);
+            const auto bytes   = speaker->bytes();
+            if (!path.empty()) speaker->save(std::filesystem::u8path(path));
+            out.push_back(Ordered(call.objects.write(DType::u8, bytes.data(), bytes.size())));
+        }
+        return out;
+    }
+
     int                             sampling_rate_;
+    Voices                          voices_;
     std::unique_ptr<Pipeline<Task>> pipeline_;
     Kept                            kept_;
 };
@@ -362,6 +406,8 @@ template <class... Tasks> std::map<std::string, Factory> tasks() {
 } // namespace
 
 Image Objects::image_file(const Ordered &) { throw Error("this binding does not read image files: pass { data, width, height }"); }
+BlobPtr Objects::file(const Ordered &) { throw Error("this binding does not read files: pass the bytes"); }
+Audio Objects::decode_audio(std::string_view, int) { throw Error("this voice is a recording, which this binding does not read: pass { data, sampling_rate } as speaker_audio"); }
 Audio Objects::audio_file(const Ordered &, int) { throw Error("this binding does not read audio files: pass { data, sampling_rate }"); }
 
 std::unique_ptr<VoiceActivityDetection::Stream> AnyPipeline::stream(int, const json &) { throw Error("only voice-activity-detection has streams"); }

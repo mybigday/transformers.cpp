@@ -7,6 +7,7 @@
 #include "transformers/tokenizer.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -432,6 +433,8 @@ struct Decision {
     };
 };
 
+class Speaker; // voices.h
+
 /// Text to speech, or to music
 struct TextToAudio {
     static constexpr const char * name = "text-to-audio";
@@ -443,6 +446,11 @@ struct TextToAudio {
         std::vector<float> speaker_embeddings; ///< numbers, which come with the model: files that end in .bin have them as float32
 
         std::optional<Audio> speaker_audio; ///< a few seconds of a recording
+
+        /// The same, but prepared by Pipeline::create_speaker(), so that the model need not listen to the recording again. It comes
+        /// before speaker_audio.
+        std::shared_ptr<const Speaker> prepared_speaker;
+
         nlohmann::json       speaker;       ///< words and how they sound, for OuteTTS: the speaker files of its library
 
         /// The text as phonemes, for models that do not read letters. Without it, the input must be phonemes already.

@@ -69,6 +69,8 @@ TFCPP_API tfcpp_stop * tfcpp_stop_new(void);
 TFCPP_API void         tfcpp_stop_request(tfcpp_stop * stop);
 TFCPP_API void         tfcpp_stop_free(tfcpp_stop * stop);
 /** `inputs` is a JSON array, and so is the result. In both, {"$file": path} can stand for an image (JPEG, PNG) or an audio (WAV, MP3, FLAC).
+ *  In text to audio, the option "voice" is the name of one that comes with the model, and "speaker" {"$data"} or {"$file"} one that was
+ *  made before: with "create_speaker": true the inputs are recordings, the results are {"$data"}, and "path" is where to write it as well.
  *  `stop` can be NULL. After its request, tasks that make text return what they have until then, and others fail. */
 TFCPP_API tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user, tfcpp_stop * stop);
 TFCPP_API void           tfcpp_pipeline_free(tfcpp_pipeline * pipeline);
