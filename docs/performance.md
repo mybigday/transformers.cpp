@@ -6,10 +6,29 @@ The defaults are meant to be fast. This page says what they do, and what you can
 |---|---|---|
 | Files with 4-bit weights | `LoadOptions::dtype = "q4"` | text generation on a CPU |
 | Number of threads | `LoadOptions::session.intra_op_threads` | on phones: the number of fast cores. On a Pixel 7 Pro, 2 threads are up to three times as fast as 8 |
+| Where the threads run | [`LoadOptions::session.config`](#where-the-threads-run) | CPUs with more than one last-level cache, when 8 or so threads are slower than you expect |
 | A cache for the chat | `TextGeneration::Options::cache` | chats: a later turn computes only what is new |
 | Optimized files | [`tfcpp optimize`](#tfcpp-optimize) | q4 files whose logits still have float weights |
 | Exact products | `LoadOptions::session.accuracy_level = 0` | the exact scores matter more than speed |
 | The graph as it is | `LoadOptions::session.fuse_operators = false` | to compare with other runtimes |
+
+## Where the threads run
+
+Nothing is pinned by default: the system places the threads, and a limit set from outside, such as `taskset` or that of a container, is kept.
+
+`LoadOptions::session.config` is passed to the runtime as it is, so the options of ONNX Runtime for this can be set there:
+
+```cpp
+load.session.intra_op_threads = 8;
+load.session.config["session.intra_op_thread_affinities"] = "9;2;10;3;11;4;12";
+```
+
+- There is one entry for each thread but the first: 7 entries for 8 threads. The first thread is the one that calls the library. Place it yourself, for example with `sched_setaffinity`.
+- Processors are counted from 1: `9` is CPU 8 of Linux. An entry can name more than one, as in `1,2;3,4`.
+
+Text generation reads all weights for each token, which is more than a cache holds. On a CPU with several last-level caches, such as two groups of 8 cores with one L3 each, threads spread over the groups can be faster than threads that the system put in one group. Two threads on one core (SMT) do not help. `lscpu --extended` and `/sys/devices/system/cpu/cpu*/cache/index3/shared_cpu_list` show the groups.
+
+Limiting the whole process is often enough, and also covers the first thread: `taskset -c 0-3,8-11` for 4 cores of each group.
 
 ## Weights in place
 
