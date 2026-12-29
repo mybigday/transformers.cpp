@@ -216,6 +216,10 @@ public:
     /// Loads the graph `file` of `source`. The session keeps what it needs of the source alive.
     virtual std::unique_ptr<Session> load(const ModelSource & source, const std::string & file,
                                           const SessionOptions & options = {}) = 0;
+
+    /// Loads a library with an execution provider, which SessionOptions::providers can then name. For the whole process; again with the
+    /// same library does nothing.
+    virtual void register_provider(const std::string & name, const std::filesystem::path & library);
 };
 
 } // namespace transformers

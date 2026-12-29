@@ -1,0 +1,54 @@
+# Node.js and React Native
+
+The package `@fugood/transformers.cpp` has the same interface as [on the Web](web.md), with the native library below it. It is not published yet; [Building](#building) says how to make it.
+
+```js
+import { createRuntime } from '@fugood/transformers.cpp'
+
+const runtime = await createRuntime() // or { library: '/path/to/libonnxruntime.so' }
+const model = await runtime.open('/models/whisper-tiny.gtuf') // or the directory of a repo
+const transcribe = await model.pipeline('automatic-speech-recognition', { dtype: 'q8' })
+const { text } = await transcribe({ $file: '/recordings/one.wav' }, { language: 'en' })
+```
+
+- `open()` takes a path. The package does not download models.
+- An audio can be `{ data, sampling_rate }` or `{ $file: path }` with a WAV, MP3 or FLAC file, and an image `{ data, width, height }` or `{ $file: path }` with a JPEG or PNG file. Files are decoded on the thread that runs the model.
+- A chat with tools is `{ messages, tools, add_generation_prompt: true }`. `model.chatText()` returns the text that the model gets for it.
+- `signal`, of an `AbortController`, ends the run early, also while the model reads a long prompt. Tasks that make text return what they have until then, and others reject with the reason of the signal. It is not there on the Web, where a page can use `on_text` for text.
+- Calls of one pipeline run one after another.
+- `providers` has the names that ONNX Runtime knows, such as `'CoreML'` or `{ name: 'QNN', options: { backend_path: 'libQnnHtp.so' } }`. `runtime.registerProvider('QNNExecutionProvider', 'libonnxruntime_providers_qnn.so')` loads one that is a library of its own, as in C++ `Backend::register_provider()`.
+- `context_dir` is a directory for the graphs that a GTUF file has for an NPU, such as Qualcomm's. They are written there once, and the library never deletes them. Without it, loading such a model takes much more memory.
+- For `phonemize`, which is a function in C++, pass `phonemes: { '<text>': '<phonemes>' }` with an entry for each text that the model asks for.
+
+[index.d.ts](../bindings/common/index.d.ts) has all types.
+
+## Audio that is still coming
+
+```js
+const detect = await model.pipeline('voice-activity-detection')
+const stream = await detect.stream(16000, { min_silence_duration: 0.5 })
+const { events, speaking } = await stream.push(samples) // a Float32Array of any length
+await stream.finish()
+```
+
+`type` of an event is `start`, `speech` or `end`, and `samples` is the audio of it. This works on the Web as well.
+
+## The runtime
+
+In Node.js and Electron the package uses the library of [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node) 1.31 or later when it is installed. Both can be used in one process, as the library is loaded only once.
+
+An Android app gets ONNX Runtime from Maven. `transformersCpp.onnxruntime` in `gradle.properties` changes the package, or leaves it out with `none`. On iOS and tvOS it comes from the pod `onnxruntime-c` 1.31 or later. CocoaPods has only 1.30 so far, so the Podfile of the app has to name another source, such as `pod 'onnxruntime-c', :git => 'https://github.com/mybigday/bricks-onnxruntime-ios.git', :tag => 'v1.31.1'`.
+
+## Building
+
+```sh
+npm install && npm run build:node && npm run test:node
+npm run build:web # with Emscripten: bindings/web/dist, which the package needs for the Web
+bindings/react-native/ios/build.sh # on a Mac: TransformersCpp.xcframework, which the pod needs
+```
+
+Android builds the library with the app.
+
+## Other languages
+
+These and the package for [Python](python.md) are built on the C interface in [tfcpp.h](../bindings/c/tfcpp.h), where inputs, options and results are JSON. `-DTFCPP_BINDING_C_SHARED=ON` makes a library of it that other languages can load.

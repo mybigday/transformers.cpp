@@ -3,6 +3,7 @@
 #
 # Writes FUNCTION, which calls what every TFCPP_REGISTER in the sources defines. A static library
 # cannot use static initializers for this: the linker leaves out object files that nothing refers to.
+cmake_minimum_required(VERSION 3.18) # a script has no policies without it
 file(STRINGS "${SOURCES}" SOURCES)
 set(names)
 foreach(source IN LISTS SOURCES)

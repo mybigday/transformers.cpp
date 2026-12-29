@@ -1,0 +1,32 @@
+[build-system]
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "transformers-cpp"
+version = "0.0.1"
+description = "Runs the models of transformers.js natively"
+readme = "docs/python.md"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Hans", email = "hans.chen@bricks.tools" }]
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22"]
+
+[project.optional-dependencies]
+onnxruntime = ["onnxruntime>=1.31"]
+litert = ["ai-edge-litert>=2.5"]
+test = ["pytest", "pillow"]
+
+[project.urls]
+Source = "https://github.com/mybigday/transformers.cpp"
+
+[tool.scikit-build]
+cmake.source-dir = "bindings/python"
+wheel.packages = ["bindings/python/transformers_cpp"]
+wheel.py-api = "py3" # the library does not use the interface of Python, so one wheel is for all versions
+wheel.license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt"]
+sdist.include = ["/CMakeLists.txt", "/cmake", "/include", "/src", "/third_party", "/tools/serve", "/bindings/c", "/bindings/common", "/bindings/python"]
+sdist.exclude = ["/bindings/node", "/bindings/react-native", "/bindings/web", "/docs/site", "/tests", "/.github"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]

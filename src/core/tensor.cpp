@@ -130,6 +130,8 @@ private:
 
 } // namespace
 
+void Backend::register_provider(const std::string &, const std::filesystem::path &) { throw Error("this runtime does not load execution providers"); }
+
 std::unique_ptr<Binding> Session::bind() { return std::make_unique<RunBinding>(*this); }
 
 ValuePtr Session::allocate(const std::string & name, const Shape & shape) { return make_value(Tensor::uninitialized(input_info(name).dtype, shape)); }

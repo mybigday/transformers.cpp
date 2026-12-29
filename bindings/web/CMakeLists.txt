@@ -7,7 +7,7 @@ if(TFCPP_WEB_ASYNC STREQUAL "jspi")
     set(eh -fwasm-exceptions)
     set(waiting tfcpp_open_gtuf,tfcpp_text,tfcpp_load,tfcpp_run)
     if(TFCPP_PIPELINES)
-        string(APPEND waiting ",tfcpp_pipeline,tfcpp_pipeline_run")
+        string(APPEND waiting ",tfcpp_pipeline,tfcpp_pipeline_run,tfcpp_chat_text,tfcpp_stream,tfcpp_stream_push")
     endif()
     set(async -sJSPI "-sJSPI_EXPORTS=${waiting}")
 elseif(TFCPP_WEB_ASYNC STREQUAL "asyncify")
@@ -30,14 +30,14 @@ add_executable(tfcpp-web exports.cpp)
 set_target_properties(tfcpp-web PROPERTIES OUTPUT_NAME "tfcpp.${TFCPP_WEB_ASYNC}" SUFFIX ".mjs")
 target_link_libraries(tfcpp-web PRIVATE transformers)
 if(TFCPP_PIPELINES)
-    target_sources(tfcpp-web PRIVATE pipelines.cpp)
+    target_sources(tfcpp-web PRIVATE pipelines.cpp ../common/pipelines.cpp)
     target_link_libraries(tfcpp-web PRIVATE transformers-pipelines)
 endif()
 target_include_directories(tfcpp-web PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(tfcpp-web SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
 target_compile_options(tfcpp-web PRIVATE ${eh})
 target_link_options(tfcpp-web PRIVATE ${eh} ${async} -Oz
-    -sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createModule -sENVIRONMENT=web,worker,node
+    -sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createModule -sENVIRONMENT=web,worker
     -sALLOW_MEMORY_GROWTH -sFILESYSTEM=0 -sSTACK_SIZE=1MB
     -sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,stringToNewUTF8
     -sEXPORTED_FUNCTIONS=_malloc,_free)
