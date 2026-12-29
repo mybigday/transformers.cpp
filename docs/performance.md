@@ -38,7 +38,7 @@ Weights are mapped from the repo or the `.gtuf` file, and are not copied where t
 
 As it loads an ONNX model, the library changes its graph only in ways that compute the same:
 
-- **Attention**: many exports write it out as dozens of nodes, and ONNX Runtime joins them only for CUDA. On the CPU, the library puts `GroupQueryAttention` or `MultiHeadAttention` there. This works for text models such as Qwen2.5, TinyLlama, OLMo, EXAONE, Phi-1.5, StableLM, GPT-2 and Whisper, and for many encoders. Where it can be proven that the mask hides all later tokens, `GroupQueryAttention` is told so (`causal`), and ONNX Runtime uses faster code. The mask stays, for padding.
+- **Attention**: many exports write it out as dozens of nodes, and ONNX Runtime joins them only for CUDA. On the CPU, the library puts `GroupQueryAttention` or `MultiHeadAttention` there. This works for text models such as Qwen2.5, TinyLlama, OLMo, EXAONE, Phi-1.5, StableLM, GPT-2 and Whisper, and for many encoders. Where it can be proven that the mask hides all later tokens, `GroupQueryAttention` is told so (`causal`), and ONNX Runtime uses faster code. The mask stays, for padding. On WebGPU the library does this only for such masks, as ONNX Runtime has no other `GroupQueryAttention` there.
 - **Rotary embeddings**: `RotaryEmbedding`, where the graph turns queries and keys step by step, and it can be proven that the operator does the same.
 - **Linear attention**: `LinearAttention` in place of the loop over the tokens in models such as Qwen3.5.
 - **Transposed weights**: decoders with a branch for the first step and one for the others, such as Whisper and T5, transpose the token embeddings in each. The library does it once for both, on the CPU, as ONNX Runtime would keep a copy for each.
@@ -60,7 +60,7 @@ tfcpp optimize Qwen2.5-0.5B-Instruct/ Qwen2.5-0.5B-Instruct-fast/ --dtype q4   #
 
 Some q4 files still have float weights for the logits, which each new token reads as a whole. This rounds them to 8 bits, and the token embeddings share them where they did so before. Qwen2.5 0.5B, SmolLM2, EXAONE 3.5, OLMo and Whisper have such files; others stay as they are. transformers.js can load the result too.
 
-`--fuse` also writes the attention operators into the graph, which the library otherwise puts there at each load. That is for the CPU only: ONNX Runtime does not have them in this form for WebGPU, for example. In C++, the tool is `optimize()` in [optimize.h](../include/transformers/optimize.h).
+`--fuse` also writes the attention operators into the graph, which the library otherwise puts there at each load. That is for the CPU only: on WebGPU, for example, ONNX Runtime has `GroupQueryAttention` only for masks that hide all later tokens. In C++, the tool is `optimize()` in [optimize.h](../include/transformers/optimize.h).
 
 ## What rounding costs
 

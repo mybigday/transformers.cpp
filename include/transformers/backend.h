@@ -81,8 +81,12 @@ public:
     virtual ~Value()                     = default;
     virtual DType  dtype() const         = 0;
     virtual Shape  shape() const         = 0;
-    virtual Tensor to_cpu() const        = 0; ///< shares memory with the value when that is on the CPU
+    virtual Tensor to_cpu() const        = 0; ///< shares memory with the value when that is on the CPU, and is a copy otherwise
     virtual bool   on_cpu() const { return true; }
+
+    /// What the runtime uses to refer to device memory, for applications that go on with it there: with ONNX Runtime a pointer for
+    /// CUDA, and a WGPUBuffer for WebGPU. Null for a tensor on the CPU, and where the runtime does not tell. Valid as long as the value.
+    virtual void * device_memory() const { return nullptr; }
 };
 
 using ValuePtr = std::shared_ptr<const Value>;
@@ -202,6 +206,14 @@ public:
 
     /// Memory for the input `name`, on the device that reads it. The contents are not defined.
     virtual ValuePtr allocate(const std::string & name, const Shape & shape);
+
+    /// Takes memory of the application as a value, without a copy: it has to be where the runtime reads the input `name`, and be as
+    /// Value::device_memory() says when that is a device. `owner` is kept as long as the value. Throws when the backend cannot do it.
+    virtual ValuePtr wrap(const std::string & name, const Shape & shape, void * memory, std::shared_ptr<void> owner = nullptr);
+
+    /// The parts of a tensor at `places` along `axis`, made on the device that has the tensor. With `to`, which allocate() returned,
+    /// they are written there. Null when the tensor is on the CPU, or the backend cannot do it: then to_cpu() is the way.
+    virtual ValuePtr gather(const ValuePtr & from, size_t axis, const std::vector<int64_t> & places, const ValuePtr & to = nullptr);
 
     /// Calls `change` with the contents of memory that allocate() returned, which it can read and write. False when that is not possible.
     virtual bool edit(const ValuePtr & memory, const std::function<void(void * data)> & change);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <numeric>
 
 namespace transformers {
 
@@ -224,7 +225,6 @@ DecoderCache::State::State(std::shared_ptr<Model> m, Session & g, const Layout &
 void DecoderCache::State::bind(const Entry & entry, const ValuePtr & memory) {
     run->input(entry.input, memory);
     run->output(entry.output, memory);
-    memory_[entry.input] = on_cpu(memory).value_or(Tensor());
     places_[entry.input] = memory;
     others_.clear();
 }
@@ -269,37 +269,46 @@ void DecoderCache::State::select(const std::vector<size_t> & sequences) {
     const bool same = sequences.size() == batch;
     if (same && std::is_sorted(sequences.begin(), sequences.end()) && std::adjacent_find(sequences.begin(), sequences.end()) == sequences.end()) return;
     checkpoints_.clear();
+    const std::vector<int64_t> rows(sequences.begin(), sequences.end());
+    const auto                 selected = [&](const ValuePtr & value, size_t axis) {
+        const auto there = graph.gather(value, axis, rows);
+        return there ? there : make_value(select_rows(value->to_cpu(), axis, sequences));
+    };
     for (const Entry & e : layout.entries) {
         if (e.kind == Kind::constant && same) continue; // of the prompt, which is the same for all
-        const Tensor from = e.in_place ? memory_.at(e.input) : values_.at(e.input)->to_cpu();
-        if (!from.data() && from.count()) throw Error("beam search needs a cache in CPU memory");
-        Shape shape = from.shape();
+        const ValuePtr from  = e.in_place ? places_.at(e.input) : values_.at(e.input);
+        Shape          shape = from->shape();
         if (e.kind == Kind::sliding && !same) throw Error("the decoder takes one sequence at a time");
         shape[e.batch] = static_cast<int64_t>(sequences.size());
         if (!e.in_place) {
-            feed(e, make_value(select_rows(from, e.batch, sequences)));
+            feed(e, selected(from, e.batch));
             continue;
         }
         ValuePtr & spare = spare_[e.input];
         const bool fresh = !spare || spare->shape() != shape;
         if (fresh) spare = graph.allocate(e.input, shape);
-        Tensor to = spare->to_cpu();
-        // The graph reads all of it, and a NaN stays one with a weight of 0.
-        if (e.zeros && fresh) std::memcpy(to.data(), zeros_of(e, shape).data(), to.bytes());
-        // What is not in use yet stays out of it, which is most of a long cache.
-        copy_rows(from, to, e.batch, sequences, e.kind == Kind::shared || e.kind == Kind::fixed ? e.axis : 0, length);
-        const ValuePtr before = same ? make_value(from) : nullptr;
+        if (!graph.gather(from, e.batch, rows, spare)) {
+            const Tensor source = from->to_cpu();
+            const bool   done   = graph.edit(spare, [&](void * data) {
+                Tensor to(e.dtype, shape, data, nullptr);
+                // The graph reads all of it, and a NaN stays one with a weight of 0.
+                if (e.zeros && fresh) std::memcpy(data, zeros_of(e, shape).data(), to.bytes());
+                // What is not in use yet stays out of it, which is most of a long cache.
+                copy_rows(source, to, e.batch, sequences, e.kind == Kind::shared || e.kind == Kind::fixed ? e.axis : 0, length);
+            });
+            if (!done) throw Error("cannot write to the key/value cache");
+        }
         bind(e, spare);
-        spare = before;
+        spare = same ? from : nullptr;
     }
     if (!same) {
         for (const auto & [name, value] : context) {
             const auto & inputs = graph.inputs();
             if (std::none_of(inputs.begin(), inputs.end(), [&n = name](const ValueInfo & in) { return in.name == n; })) continue;
-            ValuePtr &   now  = values_.emplace(name, value).first->second;
-            const Tensor from = now->to_cpu();
-            if (from.shape().empty() || from.shape()[0] != static_cast<int64_t>(batch)) continue;
-            now = make_value(select_rows(from, 0, sequences));
+            ValuePtr &  now   = values_.emplace(name, value).first->second;
+            const Shape shape = now->shape();
+            if (shape.empty() || shape[0] != static_cast<int64_t>(batch)) continue;
+            now = selected(now, 0);
             run->input(name, now);
         }
     }
@@ -356,21 +365,27 @@ size_t DecoderCache::State::crop(size_t to) {
         if (!back) return 0;
         to = back->length;
     }
-    std::vector<std::pair<const Entry *, Tensor>> shorter;
+    std::vector<std::pair<const Entry *, ValuePtr>> shorter;
     for (const Entry & e : layout.entries) {
         if (e.kind == Kind::sliding) return 0;
         // A window that has moved lacks the tokens before it.
         if (e.kind == Kind::fixed && static_cast<size_t>(e.shape[e.axis]) < std::max(length, layout.capacity)) return 0;
         if (e.kind != Kind::growing) continue; // the length in use is an input of the graph, or there is none
-        const auto whole = on_cpu(values_.at(e.input));
-        if (!whole || whole->shape()[e.axis] != static_cast<int64_t>(length)) return 0;
-        Shape shape   = whole->shape();
-        shape[e.axis] = static_cast<int64_t>(to);
-        Tensor part   = Tensor::uninitialized(e.dtype, shape);
-        copy_tokens(*whole, part, e.axis, to);
+        const ValuePtr & whole = values_.at(e.input);
+        Shape            shape = whole->shape();
+        if (shape[e.axis] != static_cast<int64_t>(length)) return 0;
+        std::vector<int64_t> first(to);
+        std::iota(first.begin(), first.end(), 0);
+        ValuePtr part = graph.gather(whole, e.axis, first);
+        if (!part) {
+            shape[e.axis] = static_cast<int64_t>(to);
+            Tensor made   = Tensor::uninitialized(e.dtype, shape);
+            copy_tokens(whole->to_cpu(), made, e.axis, to);
+            part = make_value(std::move(made));
+        }
         shorter.emplace_back(&e, std::move(part));
     }
-    for (auto & [e, part] : shorter) feed(*e, make_value(std::move(part)));
+    for (auto & [e, part] : shorter) feed(*e, std::move(part));
     if (back) {
         for (const auto & [e, value] : back->states) feed(*e, value);
         checkpoints_.erase(checkpoints_.begin() + (back - checkpoints_.data()) + 1, checkpoints_.end());
@@ -389,9 +404,6 @@ bool DecoderCache::State::reserve(size_t room) {
     if (layout.capacity) return false;
     if (!layout.lengths.empty() && room > layout.lengths.back()) return false;
     room = layout.fit(room);
-    for (const Entry & e : layout.entries) {
-        if (e.kind == Kind::shared && layout.lengths.empty() && !memory_.at(e.input).data()) return false;
-    }
     for (const Entry & e : layout.entries) {
         if (e.kind != Kind::shared) continue;
         const Tensor from  = places_.at(e.input)->to_cpu();
@@ -426,8 +438,6 @@ std::vector<CachePart> DecoderCache::State::parts(std::vector<size_t> & checkpoi
     for (const Entry & e : layout.entries) {
         if (e.kind == Kind::constant) throw Error("the cache of a model with an encoder cannot be saved");
         const ValuePtr & value = e.in_place ? places_.at(e.input) : values_.at(e.input);
-        // Memory of a device that load() could not write to
-        if (e.in_place && layout.lengths.empty() && !value->on_cpu()) throw Error("a cache in the memory of an accelerator cannot be saved");
         const Shape shape = saved_shape(e, length);
         out.push_back({ e.input, e.dtype, shape, [&e, shape, value, tokens = length] {
                            const Tensor from = value->to_cpu();

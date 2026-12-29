@@ -1,10 +1,14 @@
 #include "backend/web/js_objects.h"
 #include "backend/web/web_backend.h"
+#include "onnx/device_graphs.h"
 #include "onnx/external_data.h"
+#include "onnx/proto.h"
 #include "onnx/quantization.h"
 #include "transformers/error.h"
 
 #include <emscripten.h>
+
+#include <algorithm>
 
 using json = nlohmann::json;
 
@@ -32,8 +36,55 @@ namespace transformers::web {
 
 namespace {
 
+// The outputs that are likely to be the input of another run: all real numbers but the logits, from which tokens and labels are chosen here.
+// `fixed`: only those of a known size.
+json fed_back(const Blob & model, bool fixed) {
+    onnx::Reader in(model);
+    json         out    = json::array();
+    const auto   inside = [&](const onnx::Field & f, uint32_t number, const auto & use) {
+        onnx::each(in, f.body, f.end, [&](const onnx::Field & v) {
+            if (v.number == number) use(v);
+        });
+    };
+    onnx::each(in, 0, in.size(), [&](const onnx::Field & graph) {
+        if (graph.number != 7 || graph.wire != 2) return;
+        inside(graph, 12, [&](const onnx::Field & output) {
+            const onnx::Info    info = onnx::read_info(in, output);
+            const std::string & name = info.name;
+            if (fixed && (!info.known || std::count(info.shape.begin(), info.shape.end(), -1))) return;
+            inside(output, 2, [&](const onnx::Field & type) {
+                inside(type, 1, [&](const onnx::Field & tensor) {
+                    inside(tensor, 1, [&](const onnx::Field & element) {
+                        const auto dtype = static_cast<DType>(element.value);
+                        if ((dtype == DType::f32 || dtype == DType::f16) && name.find("logits") == std::string::npos) out.push_back({ { "name", name }, { "half", dtype == DType::f16 } });
+                    });
+                });
+            });
+        });
+    });
+    return out;
+}
+
+// Session::gather() with a small graph for each type and axis, which are made when they are needed.
+Gather gather_with(const json & providers) {
+    auto sessions = std::make_shared<std::map<std::pair<DType, size_t>, std::unique_ptr<Session>>>();
+    return [sessions, providers](const ValuePtr & from, size_t axis, const std::vector<int64_t> & places) {
+        auto & session = (*sessions)[{ from->dtype(), axis }];
+        if (!session) {
+            const std::string model   = onnx::gather_graph(from->dtype(), axis);
+            const json        request = { { "data", json::array() }, { "providers", providers }, { "config", json::object() }, { "output_location", "auto" }, { "fed_back", { { { "name", "y" }, { "half", false } } } } };
+            session = make_session(json::parse(take(tfcpp_js_create(model.data(), double(model.size()), request.dump().c_str()), "cannot select parts of a tensor")), {});
+        }
+        return session->run({ { "x", from }, { "places", make_value(Tensor::from<int32_t>(DType::i32, { static_cast<int64_t>(places.size()) }, { places.begin(), places.end() })) } }, {}).at("y");
+    };
+}
+
 class OrtWebBackend final : public Backend {
 public:
+    explicit OrtWebBackend(std::string output_location) : output_location_(std::move(output_location)) {
+        if (output_location_ != "auto" && output_location_ != "cpu" && output_location_ != "gpu-buffer" && output_location_ != "ml-tensor") throw Error("the location of outputs is 'cpu', 'gpu-buffer' or 'ml-tensor', not '" + output_location_ + "'");
+    }
+
     std::string name() const override { return "onnxruntime-web"; }
     std::string version() const override { return take(tfcpp_js_ort_version(), "onnxruntime-web"); }
 
@@ -61,20 +112,31 @@ public:
         const auto rewritten   = onnx::rewrite(*model, rewrite);
         if (rewritten.inline_moved > 0) data[self] = model;
 
-        json request = { { "data", json::array() }, { "providers", providers_json(options) }, { "config", options.config } };
+        json request = { { "data", json::array() }, { "providers", providers_json(options) }, { "config", options.config }, { "output_location", output_location_ } };
+        const std::string provider = options.providers.empty() ? "" : options.providers[0].name;
+        // WebNN runs only what has a known size. The CPU makes the rest, and would have to copy it to WebNN and back.
+        if (output_location_ == "auto") request["fed_back"] = fed_back(*memory_blob(rewritten.model.data(), rewritten.model.size()), provider == "webnn");
+        // For onnxruntime-node, which cannot read from the GPU itself
+        for (const DType t : { DType::f32, DType::f16, DType::i32, DType::u32, DType::i64, DType::u64, DType::u8, DType::i8, DType::boolean }) {
+            const std::string copy = onnx::copy_graph(t);
+            request["copies"][std::to_string(static_cast<int>(t))] = std::vector<uint8_t>(copy.begin(), copy.end());
+        }
         for (const auto & [location, blob] : data) request["data"].push_back({ { "path", location }, { "id", file_id(*blob) } });
 
         const std::string reply = take(tfcpp_js_create(rewritten.model.data(), double(rewritten.model.size()), request.dump().c_str()),
                                        "cannot load '" + file + "'");
-        return make_session(json::parse(reply), onnx::quantizations(*memory_blob(rewritten.model.data(), rewritten.model.size())));
+        return make_session(json::parse(reply), onnx::quantizations(*memory_blob(rewritten.model.data(), rewritten.model.size())), {}, provider == "webgpu" ? gather_with(request["providers"]) : nullptr);
     }
+
+private:
+    std::string output_location_;
 };
 
 } // namespace
 
-std::shared_ptr<Backend> make_ort_backend() {
+std::shared_ptr<Backend> make_ort_backend(const std::string & output_location) {
     if (!tfcpp_js_has_ort()) throw Error("an .onnx graph needs onnxruntime-web: createRuntime({ ort })");
-    return std::make_shared<OrtWebBackend>();
+    return std::make_shared<OrtWebBackend>(output_location);
 }
 
 } // namespace transformers::web

@@ -81,7 +81,8 @@ EMSCRIPTEN_KEEPALIVE char * tfcpp_text(ModelSourcePtr * model, const char * name
 EMSCRIPTEN_KEEPALIVE Session * tfcpp_load(ModelSourcePtr * model, const char * file, const char * options) {
     return guarded([&] {
         const std::string name = file;
-        return web::make_backend(ends_with(name, ".tflite") ? ".tflite" : ".onnx")->load(**model, name, session_options(json::parse(options))).release();
+        const json        o    = json::parse(options);
+        return web::make_backend(ends_with(name, ".tflite") ? ".tflite" : ".onnx", o.value("output_location", "cpu"))->load(**model, name, session_options(o)).release();
     });
 }
 

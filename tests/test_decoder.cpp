@@ -1,5 +1,6 @@
 // Every kind of cache, with small models that must all give the same logits (fixtures/generation/decoders.py):
 // each step with a cache must be the same as running the whole text again.
+//   test_decoder --provider <name>               the same in the memory of an accelerator, such as WebGPU
 //   test_decoder <repo dir> [dtype] [provider]   checks a real model the same way
 #include "check.h"
 #include "ort_library.h"
@@ -215,6 +216,48 @@ struct Test {
     }
 };
 
+// Values that stay on the device: read, written, selected, and taken from the application
+void check_device_memory(Session & graph) {
+    const Shape    shape{ 2, 2, 5, 8 };
+    const auto     name = "past_key_values.0.key";
+    const ValuePtr memory = graph.allocate(name, shape);
+    CHECK(!memory->on_cpu() && memory->device_memory() && memory->shape() == shape);
+    const auto at = [&](int64_t b, int64_t t) { return static_cast<float>(100 * b + t); };
+    CHECK(graph.edit(memory, [&](void * data) {
+        for (int64_t i = 0; i < 160; ++i) static_cast<float *>(data)[i] = at(i / 80, i / 8 % 5);
+    }));
+    const auto check = [&](const ValuePtr & value, const Shape & expected, const auto & number) {
+        const Tensor t = value->to_cpu();
+        CHECK(t.shape() == expected);
+        for (int64_t i = 0; i < static_cast<int64_t>(t.count()); ++i) CHECK(t.as<float>()[i] == number(i));
+    };
+    check(memory, shape, [&](int64_t i) { return at(i / 80, i / 8 % 5); });
+    CHECK(graph.edit(memory, [](void * data) { static_cast<float *>(data)[0] += 7; })); // what is there can be read
+    check(memory, shape, [&](int64_t i) { return at(i / 80, i / 8 % 5) + (i == 0 ? 7.f : 0.f); });
+    graph.edit(memory, [](void * data) { static_cast<float *>(data)[0] -= 7; });
+
+    const ValuePtr rows = graph.gather(memory, 0, { 1, 1, 0 }), tokens = graph.gather(memory, 2, { 0, 1, 2 });
+    CHECK(rows && tokens && !rows->on_cpu() && !tokens->on_cpu());
+    check(rows, { 3, 2, 5, 8 }, [&](int64_t i) { return at(i / 80 < 2, i / 8 % 5); });
+    check(tokens, { 2, 2, 3, 8 }, [&](int64_t i) { return at(i / 48, i / 8 % 3); });
+    const ValuePtr to = graph.allocate(name, shape);
+    CHECK(graph.gather(memory, 0, { 1, 0 }, to) == to);
+    check(to, shape, [&](int64_t i) { return at(1 - i / 80, i / 8 % 5); });
+    CHECK(!graph.gather(make_value(Tensor(DType::f32, shape)), 0, { 0 }));
+
+    // `memory` stands for a buffer of the application
+    bool released = false;
+    {
+        const std::shared_ptr<void> owner(&released, [](bool * flag) { *flag = true; });
+        const ValuePtr              mine = graph.wrap(name, shape, memory->device_memory(), owner);
+        CHECK(!mine->on_cpu() && mine->device_memory() == memory->device_memory());
+        check(mine, shape, [&](int64_t i) { return at(i / 80, i / 8 % 5); });
+        graph.edit(mine, [](void * data) { static_cast<float *>(data)[1] = -1; });
+    }
+    CHECK(released && memory->to_cpu().as<float>()[1] == -1);
+    CHECK_ERROR(graph.wrap(name, shape, nullptr), "is null");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -225,7 +268,8 @@ int main(int argc, char ** argv) {
         std::printf("skipped: %s\n", e.what());
         return 77;
     }
-    if (argc > 1) {
+    const std::string provider = argc > 2 && std::string(argv[1]) == "--provider" ? argv[2] : "";
+    if (argc > 1 && provider.empty()) {
         LoadOptions options;
         if (argc > 2) options.dtype = argv[2];
         if (argc > 3) options.session.providers.push_back({ argv[3], {} });
@@ -242,7 +286,7 @@ int main(int argc, char ** argv) {
         test.steps();
         test.batches();
         test.long_batch();
-        test.reuse(!state, 60, argc <= 3); // memory of a device cannot grow
+        test.reuse(!state, 60);
         test.stops(1200, std::chrono::milliseconds(30));
         std::printf("ok\n");
         return 0;
@@ -251,22 +295,28 @@ int main(int argc, char ** argv) {
     const auto                                                 source = open_model(FIXTURES "/generation");
     const nlohmann::json                                       config{ { "max_position_embeddings", 32 } };
     std::map<std::string, std::vector<std::vector<float>>>     first; // by the name of the model, or "" for those with the same logits
+    const double                                               tolerance = provider.empty() ? 1e-5 : 1e-3;
     const auto check = [&](const std::string & name, bool fused) {
         SessionOptions how;
         how.fuse_operators  = fused;
+        if (!provider.empty()) how.providers.push_back({ provider, {} });
         const auto    model = std::make_shared<Model>(std::map<std::string, std::shared_ptr<Session>>{ { "decoder", backend->load(*source, name + ".onnx", how) } });
         const auto &  outputs = model->session("decoder").outputs();
         const bool    rotary  = name == "turned" || name == "table" || name == "sections" || name == "uneven";
         // Caches that grow are in place when their attention is one operator, which takes the whole mask.
-        const bool grows = name == "growing" || name == "causal" || name == "single" || name == "state" || rotary, in_place = name == "shared" || name == "told" || name == "scatter" || (fused && grows);
+        const bool grows = name == "growing" || name == "causal" || name == "single" || name == "state" || rotary;
+        // WebGPU has the operator only for masks that hide all later tokens.
+        const bool by_mask = fused && (provider == "WebGPU" ? name == "causal" : grows);
+        const bool in_place = name == "shared" || (name == "told" && provider != "WebGPU") || name == "scatter" || by_mask;
         CHECK((outputs[0].in_place == (in_place ? "past_key_values.0.key" : "") || outputs[0].name == "logits"));
-        CHECK(outputs[0].in_place_masked == (fused && grows));
+        CHECK(outputs[0].in_place_masked == by_mask);
+        if (name == "growing" && !provider.empty()) check_device_memory(model->session("decoder"));
         const Decoder decoder(model, config);
         CHECK(decoder.max_length() == (name == "static" || name == "scatter" ? 24u : 32u));
         CHECK(decoder.takes_padding() == (name == "growing" || name == "causal" || name == "combined" || name == "scatter" || name == "single" || rotary));
 
         std::vector<std::vector<float>> now;
-        Test                            test{ name.c_str(), decoder, 1e-5, 32 };
+        Test                            test{ name.c_str(), decoder, tolerance, 32 };
         for (const size_t length : { 1, 5, 20 }) now.push_back(test.alone(test.text(length)));
         auto & expected = first[rotary || name == "state" ? name : ""];
         if (expected.empty()) expected = now;
@@ -284,7 +334,7 @@ int main(int argc, char ** argv) {
         const auto short_model = std::make_shared<Model>(std::map<std::string, std::shared_ptr<Session>>{ { "decoder", backend->load(*source, name + ".onnx", last) } });
         for (const auto & o : short_model->session("decoder").outputs()) CHECK(o.name != "logits" || o.shape[1] == 1);
         const Decoder short_decoder(short_model, config);
-        Test          again{ name.c_str(), short_decoder, 1e-5, 32 };
+        Test          again{ name.c_str(), short_decoder, tolerance, 32 };
         for (const size_t length : { 1, 5, 20 }) {
             const Ids ids = again.text(length);
             again.same(test.alone(ids), again.alone(ids).data(), "only the last logits");

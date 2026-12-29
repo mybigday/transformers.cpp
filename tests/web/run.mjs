@@ -69,6 +69,7 @@ if (await access(resolve(ortDist, '../../@litertjs/core')).then(() => true, () =
 const chrome = spawn(
   process.env.CHROME ?? 'google-chrome',
   ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions',
+   '--enable-features=WebMachineLearningNeuralNetwork', '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader', // as on computers without a GPU
    ...(process.env.CHROME_FLAGS?.split(' ') ?? []), `http://127.0.0.1:${server.address().port}/test/index.html?${query}`],
   { stdio: 'ignore' },
 )

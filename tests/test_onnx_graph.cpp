@@ -144,6 +144,7 @@ void test_attention() {
             CHECK(told_causal(*fused) == (name == "causal" || name == "greater")); // the masks of the others show later tokens, or are not known
             CHECK(unread(*fused) == 0); // ONNX Runtime prints a warning for each
         }
+        CHECK(onnx::fuse_attention(*model, nullptr, true).has_value() == (name == "causal" || name == "greater" || name == "combined")); // for providers that always hide them; the last has a cache of its own
         for (int i = 0; i < 500; ++i) {
             std::string bad = good.substr(0, i % 3 ? good.size() : random() % good.size());
             for (int k = 0; k < 3 && !bad.empty(); ++k) bad[random() % bad.size()] = static_cast<char>(random());

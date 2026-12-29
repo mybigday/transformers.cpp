@@ -101,10 +101,12 @@ private:
 
 class WebValue final : public Value {
 public:
-    WebValue(int id, DType dtype, Shape shape) : handle_(id), dtype_(dtype), shape_(std::move(shape)) {}
+    WebValue(int id, DType dtype, Shape shape, bool on_device, std::shared_ptr<const Handle> session)
+        : session_(std::move(session)), handle_(id), dtype_(dtype), shape_(std::move(shape)), on_device_(on_device) {}
 
     DType dtype() const override { return dtype_; }
     Shape shape() const override { return shape_; }
+    bool  on_cpu() const override { return !on_device_; }
 
     Tensor to_cpu() const override {
         Tensor t(dtype_, shape_);
@@ -115,9 +117,11 @@ public:
     int id() const { return handle_.id(); }
 
 private:
+    std::shared_ptr<const Handle> session_; // released after its tensors
     Handle handle_;
     DType  dtype_;
     Shape  shape_;
+    bool   on_device_;
 };
 
 std::vector<ValueInfo> describe(const json & infos) {
@@ -134,8 +138,8 @@ std::vector<ValueInfo> describe(const json & infos) {
 
 class WebSession final : public Session {
 public:
-    WebSession(const json & info, const std::map<std::string, Quantization> & quantizations, std::function<void()> explain)
-        : handle_(info.at("id")), inputs_(describe(info.at("inputs"))), outputs_(describe(info.at("outputs"))), explain_(std::move(explain)) {
+    WebSession(const json & info, const std::map<std::string, Quantization> & quantizations, std::function<void()> explain, Gather gather)
+        : handle_(std::make_shared<Handle>(info.at("id").get<int>())), inputs_(describe(info.at("inputs"))), outputs_(describe(info.at("outputs"))), explain_(std::move(explain)), gather_(std::move(gather)) {
         for (auto * infos : { &inputs_, &outputs_ }) {
             for (auto & v : *infos) {
                 if (const auto it = quantizations.find(v.name); it != quantizations.end()) v.quantization = it->second;
@@ -157,23 +161,28 @@ public:
         }
         std::string reply;
         try {
-            reply = take(tfcpp_js_run(handle_.id(), request.dump().c_str()), "inference failed");
+            reply = take(tfcpp_js_run(handle_->id(), request.dump().c_str()), "inference failed");
         } catch (const Error &) {
             if (explain_) explain_();
             throw;
         }
         ValueMap out;
         for (const auto & v : json::parse(reply)) {
-            out[v.at("name")] = make_value(v.at("id"), static_cast<DType>(v.at("dtype").get<int>()), v.at("shape").get<Shape>());
+            out[v.at("name")] = make_value(v.at("id"), static_cast<DType>(v.at("dtype").get<int>()), v.at("shape").get<Shape>(), v.at("on_device").get<bool>(), handle_);
         }
         return out;
     }
 
+    ValuePtr gather(const ValuePtr & from, size_t axis, const std::vector<int64_t> & places, const ValuePtr & to) override {
+        return gather_ && !from->on_cpu() && !to ? gather_(from, axis, places) : nullptr;
+    }
+
 private:
-    Handle                 handle_;
+    std::shared_ptr<const Handle> handle_;
     std::vector<ValueInfo> inputs_;
     std::vector<ValueInfo> outputs_;
     std::function<void()>  explain_;
+    Gather                 gather_;
 };
 
 } // namespace
@@ -182,8 +191,8 @@ BlobPtr make_blob(int id, uint64_t size) {
     return std::make_shared<WebBlob>(id, size);
 }
 
-ValuePtr make_value(int id, DType dtype, Shape shape) {
-    return std::make_shared<WebValue>(id, dtype, std::move(shape));
+ValuePtr make_value(int id, DType dtype, Shape shape, bool on_device, std::shared_ptr<const Handle> session) {
+    return std::make_shared<WebValue>(id, dtype, std::move(shape), on_device, std::move(session));
 }
 
 int release_id(const Value & value) {
@@ -198,8 +207,8 @@ int file_id(const Blob & blob) {
     return web->id();
 }
 
-std::unique_ptr<Session> make_session(const json & info, const std::map<std::string, Quantization> & quantizations, std::function<void()> explain) {
-    return std::make_unique<WebSession>(info, quantizations, std::move(explain));
+std::unique_ptr<Session> make_session(const json & info, const std::map<std::string, Quantization> & quantizations, std::function<void()> explain, Gather gather) {
+    return std::make_unique<WebSession>(info, quantizations, std::move(explain), std::move(gather));
 }
 
 json providers_json(const SessionOptions & options) {

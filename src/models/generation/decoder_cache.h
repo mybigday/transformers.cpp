@@ -113,7 +113,6 @@ private:
     void bind(const Entry & entry, const ValuePtr & memory);
     void feed(const Entry & entry, ValuePtr value);
 
-    std::map<std::string, Tensor>   memory_; // of entries in place, by input; without data when on a device
     std::map<std::string, ValuePtr> values_; // of the other entries, and the context: what the next step takes
     std::vector<Checkpoint>         checkpoints_; // by length
     std::map<std::string, ValuePtr> spare_;       // memory for select(), for entries in place

@@ -17,7 +17,7 @@
 - `manual/hf_parity.py` compares it with `transformers`; the comment in it says how to run it.
 - `test_math` compares numeric code with slow and simple versions, with each instruction set that the CPU has. `bench_processor` measures it.
 - `test_generation` compares the choice of tokens with `transformers`, whose results `fixtures/generation/golden.py` writes, and checks that random tokens come as often as they should. `bench_generation` measures it, and `fixtures/generation/bench_generation.py` does so for `transformers`.
-- `test_decoder` checks every kind of key/value cache with small models that must all give the same logits (`fixtures/generation/decoders.py`; it needs `onnx` 1.19 or later): with a cache, each step must be the same as running the whole text again. `test_decoder <repo dir> [dtype] [provider]` checks a real model.
+- `test_decoder` checks every kind of key/value cache with small models that must all give the same logits (`fixtures/generation/decoders.py`; it needs `onnx` 1.19 or later): with a cache, each step must be the same as running the whole text again. `test_decoder --provider WebGPU` does the same in the memory of an accelerator, with a library that has the provider, such as that of `onnxruntime-node`. `test_decoder <repo dir> [dtype] [provider]` checks a real model.
 - `test_grammar` writes random text under each format and checks that it is valid. `test_grammar <repo dir>` does so with the tokenizer of a real model.
 - `test_litert` is skipped unless `TFCPP_LITERT_LIBRARY` or the system has LiteRT 2.5 or later, such as `ai_edge_litert/libLiteRt.so` of the Python package `ai-edge-litert`. `fixtures/litert/generate.py` writes its models, and `fixtures/tflite/generate.py` the repos with `.tflite` graphs, which the tests in Chrome use too.
 - `test_tflite` checks how the inputs and outputs of `.tflite` graphs become those that the tasks know, with fake graphs.
@@ -39,4 +39,6 @@ build/tfcpp pack tests/fixtures/tflite/text dist/web/text.gtuf
 GTUF_DIR=dist/web node tests/web/run.mjs <onnxruntime-web/dist> build-web-jspi build-web-asyncify
 ```
 
-They also test LiteRT.js if `@litertjs/core` is in the same `node_modules` as `onnxruntime-web`. Add `--model file.gtuf graph.onnx` to test a real model instead. Its outputs are compared with those of `onnxruntime-web` alone if a copy of the graph file is next to the `.gtuf`.
+WebGPU is tested with a GPU that Chrome emulates, and WebNN on the CPU. `node tests/web/node.mjs <onnxruntime-node dir> <build dir>...` runs these tests in Node.js, which needs a GPU, or Vulkan on the CPU (lavapipe).
+
+The tests in Chrome also test LiteRT.js if `@litertjs/core` is in the same `node_modules` as `onnxruntime-web`. Add `--model file.gtuf graph.onnx` to test a real model instead. Its outputs are compared with those of `onnxruntime-web` alone if a copy of the graph file is next to the `.gtuf`.

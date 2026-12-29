@@ -25,6 +25,17 @@ Choose the entry of ONNX Runtime Web by the provider. This is what we saw with v
 - For the CPU, import `onnxruntime-web/wasm`, which is also the smallest, or `onnxruntime-web`.
 - For WebGPU, import `onnxruntime-web/webgpu`. With `onnxruntime-web`, the provider `webgpu` gave wrong tokens for a q8 model (SmolLM2). This was on a software GPU only; a real GPU was not tested.
 - The CPU of `onnxruntime-web/webgpu` has no `GatherBlockQuantized` for some models, such as GLiNER2.5 in q4f16, so do not use this entry for the CPU only.
+- For WebNN, import `onnxruntime-web` or `onnxruntime-web/all`.
+
+## WebGPU and WebNN
+
+`{ providers: ['webgpu'] }` runs a pipeline or a graph on the GPU. Pipelines keep there what the next run needs, such as key/value caches, and free it. Graphs of `load()` return tensors on the CPU; with `output_location: 'gpu-buffer'` they stay on the GPU, and the page has to call `dispose()` of each. Inputs can be on the GPU too, with `ort.Tensor.fromGpuBuffer()`.
+
+`{ providers: [{ name: 'webnn', options: { deviceType: 'npu' } }] }` does the same with WebNN, where such tensors are at `'ml-tensor'`. WebNN runs only operators whose sizes are all known when the graph is loaded, and ONNX Runtime runs the rest on the CPU. So a decoder needs a cache of a fixed length, and only outputs of a fixed size stay on the device. Beam search selects on the CPU. In Chrome 159, `ScatterElements` with places that are not constant is not possible on `deviceType: 'cpu'`, and ONNX Runtime 1.31.1 then never finishes loading.
+
+In Node.js, use the [native package](javascript.md), which has WebGPU as well: `{ providers: ['WebGPU'] }`. The files for the Web also run there, with `onnxruntime-node` in the place of `onnxruntime-web`, if `locateFile` returns a `blob:` URL of the .wasm file.
+
+## LiteRT.js
 
 For `.tflite` graphs, use [LiteRT.js](https://www.npmjs.com/package/@litertjs/core), or both runtimes:
 

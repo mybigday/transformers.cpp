@@ -336,7 +336,7 @@ private:
 
 class Fuser {
 public:
-    Fuser(Reader & in, const ReadData & read) : in_(in), read_(read) {}
+    Fuser(Reader & in, const ReadData & read, bool only_causal) : in_(in), read_(read), only_causal_(only_causal) {}
 
     std::optional<std::string> graph(const Field & message, const Scope * parent, int depth) {
         if (depth > kMaxDepth) fail("nested too deeply");
@@ -379,6 +379,12 @@ public:
         for (size_t i = 0; i < scope.nodes.size(); ++i) {
             if (scope.nodes[i].op.type != "Softmax") continue;
             if (auto a = matcher.match(i)) all.push_back(std::move(*a));
+        }
+        if (only_causal_) {
+            const auto shows_later = [&](const Attention & a) { return a.grouped && !causal(scope, a); };
+            // Layers whose caches have other lengths than those of the rest would not work with the same mask.
+            const bool none = std::any_of(all.begin(), all.end(), [&](const Attention & a) { return !a.past_key.empty() && shows_later(a); });
+            all.erase(std::remove_if(all.begin(), all.end(), [&](const Attention & a) { return (none && !a.past_key.empty()) || shows_later(a); }), all.end());
         }
         std::map<std::string, std::string> shapes; // of the longer caches
         for (const auto & a : all) {
@@ -784,6 +790,7 @@ private:
 
     Reader &                           in_;
     const ReadData &                   read_;
+    const bool                         only_causal_;
     size_t                             found_  = 0;
     size_t                             scopes_ = 0;
     std::map<std::string, Lengths>     prelude_;
@@ -795,9 +802,9 @@ private:
 
 } // namespace
 
-std::optional<std::string> fuse_attention(const Blob & model, const ReadData & read) {
+std::optional<std::string> fuse_attention(const Blob & model, const ReadData & read, bool only_causal) {
     Reader                     in(model);
-    Fuser                      fuser(in, read);
+    Fuser                      fuser(in, read, only_causal);
     std::string                out;
     std::optional<std::string> graph;
     bool                       contrib = false;

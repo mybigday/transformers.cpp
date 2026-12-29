@@ -36,6 +36,18 @@
  */
 
 /**
+ * @typedef {object} LoadOnlyOptions
+ * @property {'cpu' | 'gpu-buffer' | 'ml-tensor'} [output_location] Where onnxruntime-web leaves the outputs of a graph: `'cpu'` by default,
+ *   `'gpu-buffer'` with WebGPU, or `'ml-tensor'` with WebNN. The page has to call `dispose()` of each tensor that is not on the CPU.
+ *   Inputs can be there too: `ort.Tensor.fromGpuBuffer()` and `fromMLTensor()`. Pipelines keep on the device what the next run needs, such as key/value caches, without this.
+ */
+
+/**
+ * How a graph is loaded.
+ * @typedef {SessionOptions & LoadOnlyOptions} GraphOptions
+ */
+
+/**
  * @typedef {object} PipelineOnlyOptions
  * @property {string} [dtype] Which files to use, such as `'q8'`.
  * @property {string} [subfolder] Of the graphs; `'onnx'` by default.
@@ -88,7 +100,7 @@
  * @property {{ name: string, size: number }[]} files
  * @property {(name: string) => Promise<string>} text Reads a file as text.
  * @property {(name: string) => Promise<any>} json Reads a file as JSON.
- * @property {(file: string, options?: SessionOptions) => Promise<Session>} load Loads one graph.
+ * @property {(file: string, options?: GraphOptions) => Promise<Session>} load Loads one graph.
  * @property {(task: string, options?: PipelineOptions) => Promise<Pipeline>} pipeline Makes a function that runs a task.
  * @property {(chat: object[] | object) => Promise<string>} chatText The text that the model gets for a chat, by its template.
  * @property {() => Promise<void>} close Frees it, except for what pipelines and sessions still need.
@@ -197,27 +209,40 @@ class Host {
   constructor({ ort, litert }) {
     Object.assign(this, { ort, litert })
     this.objects = new Map()
+    this.onDevice = new Map() // how many ids each tensor has that is ours and in a GPUBuffer or MLTensor
+    this.copies = {} // graphs that return their input, by type; and the sessions of those that were used
     this.next = 1
   }
   add(object) {
+    if (this.onDevice.has(object)) this.onDevice.set(object, this.onDevice.get(object) + 1)
     this.objects.set(this.next, object)
     return this.next++
   }
   get(id) {
     return this.objects.get(id)
   }
+  // The page gets the object, and has to dispose() of it.
   take(id) {
     const object = this.objects.get(id)
     this.objects.delete(id)
+    this.onDevice.delete(object)
     return object
   }
   free(id) {
-    // Tensors may still be used by the page, but nobody else knows the sessions.
-    const object = this.take(id)
+    // Tensors may still be used by the page, but nobody else knows the sessions, and the tensors that never left.
+    const object = this.objects.get(id)
+    this.objects.delete(id)
+    const ids = this.onDevice.get(object)
+    if (ids > 1) this.onDevice.set(object, ids - 1)
+    else if (this.onDevice.delete(object)) object.dispose()
     if (object instanceof OrtSession || object instanceof LiteRtSession) object.release()
   }
+  // Whether the runtime is onnxruntime-node
+  get onNode() {
+    return Boolean(this.ort.env.versions?.node)
+  }
   ortVersion() {
-    return this.ort.env.versions?.web ?? this.ort.env.versions?.common ?? ''
+    return this.ort.env.versions?.web ?? this.ort.env.versions?.node ?? this.ort.env.versions?.common ?? ''
   }
   file(bytes) {
     return this.add(new BlobFile(new Blob([bytes])))
@@ -231,11 +256,47 @@ class Host {
     const tensor = this.get(id)
     return bytesOf(tensor instanceof PlainTensor ? tensor.data : await tensor.getData())
   }
-  async create(model, { data, providers, config }) {
-    const externalData = await Promise.all(data.map(async ({ path, id }) => ({ path, data: await this.get(id).blob() })))
+  // Where the first provider can leave outputs, or undefined
+  async deviceLocation([provider], half = false) {
+    if (provider?.name === 'webgpu') return (await this.hasGpu()) ? 'gpu-buffer' : undefined
+    if (provider?.name !== 'webnn' || !globalThis.navigator?.ml) return undefined
+    if (!half) return 'ml-tensor'
+    const { deviceType, powerPreference } = provider.options ?? {}
+    const context = await navigator.ml.createContext({ deviceType, powerPreference })
+    const { dataTypes } = context.opSupportLimits().output // onnxruntime-web fails in the first run for a type that is missing
+    context.destroy?.()
+    return dataTypes.includes('float16') ? 'ml-tensor' : undefined
+  }
+  // Without an adapter, onnxruntime-web goes on with the next provider, which has no such buffers.
+  async hasGpu() {
+    if (this.onNode) return true // it has its own, and fails without one
+    const { adapter, device, powerPreference, forceFallbackAdapter } = this.ort.env.webgpu ?? {}
+    return Boolean(adapter || device || (await globalThis.navigator?.gpu?.requestAdapter({ powerPreference, forceFallbackAdapter })))
+  }
+  // Tensor.getData() of onnxruntime-node ends the process for a tensor on the GPU, so a graph copies it.
+  async dataOnNode(tensor) {
+    const copy = this.copies[DTYPE_IDS[tensor.type]]
+    if (!copy) throw new Error(`cannot read a tensor of type ${tensor.type} from the GPU`)
+    copy.session ??= this.ort.InferenceSession.create(copy.model, { executionProviders: ['webgpu'] })
+    return (await (await copy.session).run({ x: tensor })).y.data
+  }
+  async create(model, { data, providers, config, output_location: asked, fed_back: fedBack = [], copies = {} }) {
+    for (const [type, bytes] of Object.entries(copies)) this.copies[type] ??= { model: Uint8Array.from(bytes) }
+    const externalData = await Promise.all(data.map(async ({ path, id }) => {
+      const blob = await this.get(id).blob()
+      return { path, data: this.onNode ? new Uint8Array(await blob.arrayBuffer()) : blob } // which takes no Blob
+    }))
+    let preferredOutputLocation
+    if (asked === 'auto' && fedBack.length) {
+      const location = await this.deviceLocation(providers, fedBack.some(({ half }) => half))
+      if (location) preferredOutputLocation = Object.fromEntries(fedBack.map(({ name }) => [name, location]))
+    } else if (asked !== 'auto' && asked !== 'cpu' && (await this.deviceLocation(providers)) === asked) {
+      preferredOutputLocation = asked
+    }
     const session = await this.ort.InferenceSession.create(model, {
-      executionProviders: providers.length ? providers.map(({ name, options }) => ({ name, ...options })) : ['wasm'],
+      executionProviders: providers.length ? providers.map(({ name, options }) => ({ name, ...options })) : [this.onNode ? 'cpu' : 'wasm'],
       ...(externalData.length && { externalData }),
+      ...(preferredOutputLocation && { preferredOutputLocation }),
       extra: config,
     })
     const describe = (infos) =>
@@ -265,9 +326,21 @@ class Host {
   async run(id, { feeds, wanted }) {
     const inputs = Object.fromEntries(Object.entries(feeds).map(([name, tensor]) => [name, this.get(tensor)]))
     const outputs = await this.get(id).run(inputs, wanted)
+    for (const tensor of Object.values(outputs)) {
+      if (tensor.location !== 'gpu-buffer' && tensor.location !== 'ml-tensor') continue
+      this.onDevice.set(tensor, 0)
+      if (this.onNode) {
+        tensor.getData = async (release) => {
+          const values = await this.dataOnNode(tensor)
+          if (release) tensor.dispose()
+          return values
+        }
+      }
+    }
     return JSON.stringify(
       Object.entries(outputs).map(([name, tensor]) => ({
         name,
+        on_device: this.onDevice.has(tensor),
         id: this.add(tensor),
         dtype: DTYPE_IDS[tensor.type] ?? 0,
         shape: tensor.dims,
@@ -476,10 +549,11 @@ export class Runtime {
     }
   }
 
-  async #load(model, file, { providers = [], config = {} } = {}) {
+  async #load(model, file, { providers = [], config = {}, output_location = 'cpu' } = {}) {
     const options = {
       providers: allProviders(providers),
       config,
+      output_location,
     }
     const pointer = await this.#call(
       'tfcpp_load',
@@ -509,7 +583,7 @@ export class Runtime {
 /**
  * The runtimes of the page: one of `ort` and `litert`, or both.
  * @typedef {object} RuntimeOptions
- * @property {object} [ort] The onnxruntime-web module of the page, for .onnx files.
+ * @property {object} [ort] The onnxruntime-web module of the page, or onnxruntime-node in Node.js, for .onnx files.
  * @property {object} [litert] The @litertjs/core module of the page, after its loadLiteRt(), for .tflite files. Its sessions take
  *   and return tensors as { type, data, dims }.
  * @property {'jspi' | 'asyncify'} [build] Which build to load; by default the best one that works here.

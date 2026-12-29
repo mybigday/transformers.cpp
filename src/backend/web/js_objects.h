@@ -38,15 +38,16 @@ BlobPtr make_blob(int id, uint64_t size);
 // The id of the JavaScript file of a blob, which keeps it. Throws when it is not one.
 int file_id(const Blob & blob);
 
-// Takes over the id of a JavaScript tensor.
-ValuePtr make_value(int id, DType dtype, Shape shape);
+// Takes over the id of a JavaScript tensor. `on_device`: it is in a GPUBuffer or MLTensor, which belongs to `session`.
+ValuePtr make_value(int id, DType dtype, Shape shape, bool on_device = false, std::shared_ptr<const Handle> session = nullptr);
 
 // The id of a value; a CPU tensor is copied to JavaScript first. The caller owns the id.
 int release_id(const Value & value);
 
 // Takes over a JavaScript session: { "id", "inputs": [{ "name", "dtype", "shape" }], "outputs" }. `explain` can throw a better
-// error after a run that failed.
-std::unique_ptr<Session> make_session(const nlohmann::json & info, const std::map<std::string, Quantization> & quantizations, std::function<void()> explain = {});
+// error after a run that failed. `gather` does Session::gather() for tensors on the GPU.
+using Gather = std::function<ValuePtr(const ValuePtr & from, size_t axis, const std::vector<int64_t> & places)>;
+std::unique_ptr<Session> make_session(const nlohmann::json & info, const std::map<std::string, Quantization> & quantizations, std::function<void()> explain = {}, Gather gather = {});
 
 nlohmann::json providers_json(const SessionOptions & options);
 

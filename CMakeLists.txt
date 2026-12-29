@@ -40,6 +40,7 @@ add_library(transformers STATIC
     src/core/stop.cpp
     src/core/tensor.cpp
     src/math/block_quantize.cpp
+    src/onnx/device_graphs.cpp
     src/onnx/ep_context.cpp
     src/onnx/external_data.cpp
     src/onnx/graph_values.cpp

@@ -6,7 +6,7 @@
 
 namespace transformers::onnx {
 
-std::map<std::string, InPlace> in_place_caches(const Blob & model) {
+std::map<std::string, InPlace> in_place_caches(const Blob & model, bool multi_head) {
     Reader          in(model);
     const MainGraph graph = read_main_graph(in);
 
@@ -25,7 +25,7 @@ std::map<std::string, InPlace> in_place_caches(const Blob & model) {
     const auto pairs_of = [&](const Node & node) -> std::optional<Pairs> {
         const auto has = [&](size_t inputs, size_t outputs) { return node.inputs.size() >= inputs && node.outputs.size() >= outputs; };
         if (node.type == "GroupQueryAttention" && !flag(node, "sliding_window_cache", false) && has(5, 3)) return Pairs{ 3, 1, 2, true, false };
-        if (node.type == "MultiHeadAttention" && has(9, 3) && !node.inputs[8].empty()) return Pairs{ 6, 1, 2, false, false };
+        if (multi_head && node.type == "MultiHeadAttention" && has(9, 3) && !node.inputs[8].empty()) return Pairs{ 6, 1, 2, false, false };
         if (node.type == "TensorScatter" && has(2, 1)) return Pairs{ 0, 0, 1, false, true };
         return std::nullopt;
     };

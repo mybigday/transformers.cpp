@@ -29,6 +29,21 @@ The provider opens what was compiled as a file of its own, so it cannot read it 
 
 Whisper small was tested on a QCS6490 with ONNX Runtime 1.31.1.
 
+### Memory of a GPU or NPU
+
+What one run makes for the next, such as key/value caches and the output of an encoder, stays in the memory of the provider. Only the logits are copied to the CPU in each step. Beam search and going back in a cache select on the device too; a cache is copied to the CPU when it is saved, and when it gets more room.
+
+To go on with memory that the application has already, or with an output of the library:
+
+```cpp
+auto value    = session->wrap("pixel_values", { 1, 3, 224, 224 }, memory, owner); // no copy; `owner` lives as long as the value
+void * output = value->device_memory();                                          // null on the CPU
+```
+
+For CUDA this is a pointer, and for WebGPU a `WGPUBuffer` of the device that ONNX Runtime uses.
+
+QNN reads and writes usual CPU memory. If you set its provider option `enable_htp_shared_memory_allocator` to `"1"`, the library binds caches and outputs in memory that the CPU and the NPU share, so nothing is copied; it never sets the option itself. This was not tested on a device yet.
+
 ## Stopping a run
 
 Every task has the option `stop` ([stop.h](../include/transformers/stop.h)). Another thread can end the run with it at any time, also while the model still reads a long prompt or an encoder runs:

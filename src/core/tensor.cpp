@@ -136,6 +136,10 @@ std::unique_ptr<Binding> Session::bind() { return std::make_unique<RunBinding>(*
 
 ValuePtr Session::allocate(const std::string & name, const Shape & shape) { return make_value(Tensor::uninitialized(input_info(name).dtype, shape)); }
 
+ValuePtr Session::wrap(const std::string &, const Shape &, void *, std::shared_ptr<void>) { throw Error("this backend cannot take memory of the application"); }
+
+ValuePtr Session::gather(const ValuePtr &, size_t, const std::vector<int64_t> &, const ValuePtr &) { return nullptr; }
+
 bool Session::edit(const ValuePtr & memory, const std::function<void(void *)> & change) {
     if (!memory->on_cpu()) return false;
     change(memory->to_cpu().data());

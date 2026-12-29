@@ -1,5 +1,6 @@
 #include "transformers/ort.h"
 
+#include "onnx/device_graphs.h"
 #include "onnx/ep_context.h"
 #include "onnx/external_data.h"
 #include "onnx/in_place_caches.h"
@@ -122,11 +123,65 @@ static_assert(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 == static_cast<int>(DType::i64
 static_assert(ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16 == static_cast<int>(DType::f16));
 static_assert(ONNX_TENSOR_ELEMENT_DATA_TYPE_BFLOAT16 == static_cast<int>(DType::bf16));
 
+// Memory of a CPU tensor for ONNX Runtime. The tensor must outlive it.
+Ort::Value wrap(Tensor & t) {
+    static const Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    return Ort::Value::CreateTensor(cpu, t.data(), t.bytes(), t.shape().data(), t.shape().size(), static_cast<ONNXTensorElementDataType>(t.dtype()));
+}
+
+// Work on tensors in the memory of a provider, with small graphs that the same provider runs. OrtApi::CopyTensors is not enough:
+// it knows only providers that are registered for the whole process, which CUDA is not when a session adds it by name.
+class DeviceGraphs {
+public:
+    DeviceGraphs(std::shared_ptr<Ort::Env> env, Ort::SessionOptions options) : env_(std::move(env)), options_(std::move(options)) {}
+
+    void copy(const Ort::Value & from, const Ort::Value & to) {
+        const auto     session = graph(dtype_of(from), std::nullopt);
+        Ort::IoBinding binding(*session);
+        binding.BindInput("x", from);
+        binding.BindOutput("y", to);
+        session->Run(Ort::RunOptions(), binding);
+    }
+
+    // To the memory `to`, or to new memory where `from` is; then the session that is returned owns it.
+    std::pair<Ort::Value, std::shared_ptr<Ort::Session>> gather(const Ort::Value & from, size_t axis, const std::vector<int64_t> & places, const Ort::Value * to) {
+        auto           session = graph(dtype_of(from), axis);
+        Tensor         list(DType::i32, { static_cast<int64_t>(places.size()) });
+        std::transform(places.begin(), places.end(), list.as<int32_t>(), [](int64_t p) { return static_cast<int32_t>(p); });
+        Ort::IoBinding binding(*session);
+        binding.BindInput("x", from);
+        binding.BindInput("places", wrap(list));
+        if (to) binding.BindOutput("y", *to);
+        else binding.BindOutput("y", from.GetTensorMemoryInfo());
+        session->Run(Ort::RunOptions(), binding);
+        if (to) return { Ort::Value(nullptr), nullptr };
+        return { std::move(binding.GetOutputValues().at(0)), std::move(session) };
+    }
+
+private:
+    static DType dtype_of(const Ort::Value & value) { return to_dtype(value.GetTensorTypeAndShapeInfo().GetElementType()); }
+
+    std::shared_ptr<Ort::Session> graph(DType dtype, std::optional<size_t> axis) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto &                      session = sessions_[{ dtype, axis }];
+        if (!session) {
+            const std::string model = axis ? onnx::gather_graph(dtype, *axis) : onnx::copy_graph(dtype);
+            session                 = std::make_shared<Ort::Session>(*env_, model.data(), model.size(), options_);
+        }
+        return session;
+    }
+
+    std::shared_ptr<Ort::Env> env_;
+    Ort::SessionOptions       options_;
+    std::mutex                mutex_;
+    std::map<std::pair<DType, std::optional<size_t>>, std::shared_ptr<Ort::Session>> sessions_;
+};
+
 class OrtValueHolder final : public Value, public std::enable_shared_from_this<OrtValueHolder> {
 public:
-    // `allocator` made the value, when it is not one of the session itself.
-    OrtValueHolder(Ort::Value value, std::shared_ptr<Ort::Session> session, std::shared_ptr<Ort::Env> env, std::shared_ptr<Ort::Allocator> allocator = nullptr)
-        : env_(std::move(env)), session_(std::move(session)), allocator_(std::move(allocator)), value_(std::move(value)) {}
+    // `owner` has the memory, or the allocator that made it, when that is not the session itself.
+    OrtValueHolder(Ort::Value value, std::shared_ptr<Ort::Session> session, std::shared_ptr<Ort::Env> env, std::shared_ptr<DeviceGraphs> graphs, std::shared_ptr<void> owner = nullptr)
+        : env_(std::move(env)), session_(std::move(session)), graphs_(std::move(graphs)), owner_(std::move(owner)), value_(std::move(value)) {}
 
     DType dtype() const override { return to_dtype(value_.GetTensorTypeAndShapeInfo().GetElementType()); }
     Shape shape() const override { return value_.GetTensorTypeAndShapeInfo().GetShape(); }
@@ -135,12 +190,18 @@ public:
 
     Tensor to_cpu() const override {
         return guarded("cannot read a tensor", [&] {
-            if (!on_cpu()) throw Error("reading tensors from device memory is not supported yet");
+            if (!on_cpu()) {
+                Tensor out = Tensor::uninitialized(dtype(), shape());
+                if (out.count()) graphs_->copy(value_, wrap(out));
+                return out;
+            }
             // A run never writes to its inputs, and the Tensor keeps this value alive.
             auto self = std::const_pointer_cast<OrtValueHolder>(shared_from_this());
             return Tensor(dtype(), shape(), self->value_.GetTensorMutableRawData(), self);
         });
     }
+
+    void * device_memory() const override { return on_cpu() ? nullptr : const_cast<void *>(value_.GetTensorRawData()); }
 
     const OrtValue *   get() const { return value_; }
     const Ort::Value & value() const { return value_; }
@@ -148,7 +209,8 @@ public:
 private:
     std::shared_ptr<Ort::Env>     env_;
     std::shared_ptr<Ort::Session>   session_; // its allocator owns the memory
-    std::shared_ptr<Ort::Allocator> allocator_;
+    std::shared_ptr<DeviceGraphs>   graphs_;
+    std::shared_ptr<void>           owner_;
     Ort::Value                      value_; // refers to all of them
 };
 
@@ -169,18 +231,12 @@ std::vector<ValueInfo> describe(const std::vector<Ort::ValueInfo> & infos) {
     return out;
 }
 
-// Memory of a CPU tensor for ONNX Runtime. The tensor must outlive it.
-Ort::Value wrap(Tensor & t) {
-    static const Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    return Ort::Value::CreateTensor(cpu, t.data(), t.bytes(), t.shape().data(), t.shape().size(), static_cast<ONNXTensorElementDataType>(t.dtype()));
-}
-
 class OrtBinding final : public Binding {
 public:
     using Devices = std::map<std::string, const OrtMemoryInfo *>;
 
-    OrtBinding(std::shared_ptr<Ort::Env> env, std::shared_ptr<Ort::Session> session, const Devices & devices)
-        : env_(std::move(env)), session_(std::move(session)), devices_(devices), binding_(*session_) {}
+    OrtBinding(std::shared_ptr<Ort::Env> env, std::shared_ptr<Ort::Session> session, std::shared_ptr<DeviceGraphs> graphs, const Devices & devices)
+        : env_(std::move(env)), session_(std::move(session)), graphs_(std::move(graphs)), devices_(devices), binding_(*session_) {}
 
     void input(const std::string & name, ValuePtr value) override {
         if (!value) throw Error("input '" + name + "' is null");
@@ -234,7 +290,7 @@ public:
             auto values = binding_.GetOutputValues(); // in the order in which they were bound first
             if (values.size() != outputs_.size()) throw Error("ONNX Runtime did not return all outputs");
             for (size_t i = 0; i < values.size(); ++i) {
-                if (outputs_[i].place) outputs_[i].value = std::make_shared<OrtValueHolder>(std::move(values[i]), session_, env_);
+                if (outputs_[i].place) outputs_[i].value = std::make_shared<OrtValueHolder>(std::move(values[i]), session_, env_, graphs_);
             }
         });
     }
@@ -269,6 +325,7 @@ private:
 
     std::shared_ptr<Ort::Env>     env_;
     std::shared_ptr<Ort::Session> session_;
+    std::shared_ptr<DeviceGraphs> graphs_;
     const Devices &               devices_; // of the session
     Ort::MemoryInfo               cpu_ = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeDefault);
     Ort::RunOptions               options_;
@@ -277,11 +334,17 @@ private:
     Ort::IoBinding                binding_;
 };
 
+// How a session reaches the memory of its providers
+struct DeviceAccess {
+    std::shared_ptr<DeviceGraphs> graphs;
+    bool                          shared_with_npu = false; // memory that both the CPU and the NPU of Qualcomm read
+};
+
 class OrtSession final : public Session {
 public:
-    OrtSession(std::shared_ptr<Ort::Env> env, std::shared_ptr<Ort::Session> session, std::vector<BlobPtr> keep,
+    OrtSession(std::shared_ptr<Ort::Env> env, std::shared_ptr<Ort::Session> session, const DeviceAccess & device, std::vector<BlobPtr> keep,
                const std::map<std::string, onnx::InPlace> & in_place, const std::string & last_position_of, const std::map<std::string, Quantization> & quantizations, bool same_in_parts)
-        : env_(std::move(env)), keep_(std::move(keep)), session_(std::move(session)), same_in_parts_(same_in_parts) {
+        : env_(std::move(env)), keep_(std::move(keep)), session_(std::move(session)), graphs_(device.graphs), same_in_parts_(same_in_parts) {
         inputs_  = describe(session_->GetInputs());
         outputs_ = describe(session_->GetOutputs());
         for (auto & o : outputs_) {
@@ -300,22 +363,59 @@ public:
         const auto in = session_->GetMemoryInfoForInputs(), out = session_->GetMemoryInfoForOutputs();
         for (size_t i = 0; i < in.size(); ++i) input_devices_[inputs_[i].name] = in[i];
         for (size_t i = 0; i < out.size(); ++i) output_devices_[outputs_[i].name] = out[i];
+        if (!device.shared_with_npu) return;
+        // The provider has such an allocator, but tells ONNX Runtime that its tensors are in usual CPU memory, so it has to be asked for.
+        try {
+            shared_ = std::make_shared<Ort::Allocator>(*session_, Ort::MemoryInfo("QnnHtpShared", OrtDeviceAllocator, 0, OrtMemTypeDefault));
+        } catch (const Ort::Exception &) { // the provider is one that has none: usual memory works too
+            return;
+        }
+        for (auto & o : output_devices_) o.second = shared_->GetInfo();
     }
 
     std::unique_ptr<Binding> bind() override {
-        return guarded("cannot bind values", [&] { return std::make_unique<OrtBinding>(env_, session_, output_devices_); });
+        return guarded("cannot bind values", [&] { return std::make_unique<OrtBinding>(env_, session_, graphs_, output_devices_); });
     }
 
     ValuePtr allocate(const std::string & name, const Shape & shape) override {
         const DType           dtype  = input_info(name).dtype;
         const OrtMemoryInfo * device = input_devices_.at(name);
+        if (shared_) return allocate(shared_, dtype, shape);
         // Not from the arena of the CPU, which rounds large blocks up and keeps them.
         if (Ort::ConstMemoryInfo(device).GetDeviceType() == OrtMemoryInfoDeviceType_CPU) return make_value(Tensor::uninitialized(dtype, shape));
-        return guarded("cannot allocate device memory", [&] {
-            const auto allocator = std::make_shared<Ort::Allocator>(*session_, device);
-            auto       value     = Ort::Value::CreateTensor(*allocator, shape.data(), shape.size(), static_cast<ONNXTensorElementDataType>(dtype));
-            return std::make_shared<OrtValueHolder>(std::move(value), session_, env_, allocator);
+        return guarded("cannot allocate device memory", [&] { return allocate(std::make_shared<Ort::Allocator>(*session_, device), dtype, shape); });
+    }
+
+    ValuePtr wrap(const std::string & name, const Shape & shape, void * memory, std::shared_ptr<void> owner) override {
+        if (!memory) throw Error("the memory for input '" + name + "' is null");
+        const DType           dtype  = input_info(name).dtype;
+        const OrtMemoryInfo * device = input_devices_.at(name);
+        if (Ort::ConstMemoryInfo(device).GetDeviceType() == OrtMemoryInfoDeviceType_CPU) return make_value(Tensor(dtype, shape, memory, std::move(owner)));
+        return guarded("cannot use the memory of the application", [&] {
+            auto value = Ort::Value::CreateTensor(device, memory, element_count(shape) * dtype_size(dtype), shape.data(), shape.size(), static_cast<ONNXTensorElementDataType>(dtype));
+            return std::make_shared<OrtValueHolder>(std::move(value), session_, env_, graphs_, std::move(owner));
         });
+    }
+
+    ValuePtr gather(const ValuePtr & from, size_t axis, const std::vector<int64_t> & places, const ValuePtr & to) override {
+        const auto * held = dynamic_cast<const OrtValueHolder *>(from.get()), *given = dynamic_cast<const OrtValueHolder *>(to.get());
+        if (!held || held->on_cpu() || (to && !given)) return nullptr;
+        return guarded("cannot select parts of a tensor", [&]() -> ValuePtr {
+            auto [value, session] = graphs_->gather(held->value(), axis, places, given ? &given->value() : nullptr);
+            if (given) return to;
+            return std::make_shared<OrtValueHolder>(std::move(value), std::move(session), env_, graphs_);
+        });
+    }
+
+    bool edit(const ValuePtr & memory, const std::function<void(void *)> & change) override {
+        const auto * held = dynamic_cast<const OrtValueHolder *>(memory.get());
+        if (!held || held->on_cpu()) return Session::edit(memory, change);
+        Tensor copy = memory->to_cpu();
+        change(copy.data());
+        guarded("cannot write to device memory", [&] {
+            if (copy.count()) graphs_->copy(transformers::wrap(copy), held->value());
+        });
+        return true;
     }
 
     const std::vector<ValueInfo> & inputs() const override { return inputs_; }
@@ -338,7 +438,7 @@ public:
                     continue;
                 }
                 Tensor t = value->to_cpu();
-                wrapped.push_back(wrap(t));
+                wrapped.push_back(transformers::wrap(t));
                 in_values.push_back(wrapped.back());
                 tensors.push_back(std::move(t));
             }
@@ -361,19 +461,28 @@ public:
             ValueMap out;
             for (size_t i = 0; i < owned.size(); ++i) {
                 if (!owned[i].IsTensor()) throw Error(std::string("output '") + out_names[i] + "' is not a tensor");
-                out[out_names[i]] = std::make_shared<OrtValueHolder>(std::move(owned[i]), session_, env_);
+                out[out_names[i]] = std::make_shared<OrtValueHolder>(std::move(owned[i]), session_, env_, graphs_);
             }
             return out;
         });
     }
 
 private:
+    ValuePtr allocate(const std::shared_ptr<Ort::Allocator> & allocator, DType dtype, const Shape & shape) const {
+        return guarded("cannot allocate device memory", [&] {
+            auto value = Ort::Value::CreateTensor(*allocator, shape.data(), shape.size(), static_cast<ONNXTensorElementDataType>(dtype));
+            return std::make_shared<OrtValueHolder>(std::move(value), session_, env_, graphs_, allocator);
+        });
+    }
+
     std::shared_ptr<Ort::Env>     env_;
     std::vector<BlobPtr>          keep_; // memory that the session refers to
     std::shared_ptr<Ort::Session> session_;
+    std::shared_ptr<DeviceGraphs> graphs_;
     bool                          same_in_parts_;
     std::vector<ValueInfo>        inputs_;
     std::vector<ValueInfo>        outputs_;
+    std::shared_ptr<Ort::Allocator> shared_; // null: there is no memory that is shared with an NPU
     OrtBinding::Devices           input_devices_;
     OrtBinding::Devices           output_devices_;
 };
@@ -420,6 +529,7 @@ public:
             // Planning the memory of a run by its shapes takes more of it on the CPU, and is not faster.
             if (std::all_of(options.providers.begin(), options.providers.end(), [](const auto & p) { return p.name == "CPU"; })) so.DisableMemPattern();
             for (const auto & [key, value] : options.config) so.AddConfigEntry(key.c_str(), value.c_str());
+            const DeviceAccess device = device_access(options);
             std::string changed; // `model` may point to it
             if (const auto contexts = onnx::context_files(*model); !contexts.empty() && !options.config.count(kOrtSessionOptionEpContextFilePath)) {
                 if (const auto beside = beside_contexts(source, file, *model, contexts)) {
@@ -436,20 +546,28 @@ public:
                 }
             }
             const auto open = [&](const Changes & changes) {
-                return model->region() ? load_mapped(source, file, *model, so, options.last_position_of, changes) :
-                                         load_memory(source, file, model, so, options.last_position_of, changes);
+                return model->region() ? load_mapped(source, file, *model, so, device, options.last_position_of, changes) :
+                                         load_memory(source, file, model, so, device, options.last_position_of, changes);
             };
             // A provider without an operator leaves it to the CPU, between parts of the graph that it runs itself. So it gets the
             // graph as it is, unless it has the operator in the form that is needed here.
             const auto only = [&](const std::set<std::string> & names) {
                 return options.fuse_operators && std::all_of(options.providers.begin(), options.providers.end(), [&](const auto & p) { return names.count(p.name) > 0; });
             };
-            const bool attention = only({ "CPU", "CPUExecutionProvider" });
+            const bool attention = only({ "CPU", "CPUExecutionProvider", "WebGPU", "WebGpuExecutionProvider" });
             const bool linear    = only({ "CPU", "CPUExecutionProvider", "CUDA", "CUDAExecutionProvider", "WebGPU", "WebGpuExecutionProvider" });
+            const bool all_cpu   = std::all_of(options.providers.begin(), options.providers.end(), [](const auto & p) { return p.name == "CPU" || p.name == "CPUExecutionProvider"; });
+            const bool shares    = std::none_of(options.providers.begin(), options.providers.end(), [](const auto & p) { return p.name == "WebGPU" || p.name == "WebGpuExecutionProvider"; });
             try {
-                return open({ options.accuracy_level, linear, attention });
+                return open({ options.accuracy_level, linear, attention, shares, all_cpu });
             } catch (const MissingOperator &) { // a build with fewer operators, or numbers of another type
-                return open({ options.accuracy_level, false, false });
+                if (linear && attention && !all_cpu) { // an accelerator can have only one of them
+                    try {
+                        return open({ options.accuracy_level, linear, false, shares, all_cpu });
+                    } catch (const MissingOperator &) {
+                    }
+                }
+                return open({ options.accuracy_level, false, false, shares, all_cpu });
             }
         });
     }
@@ -469,6 +587,19 @@ public:
     }
 
 private:
+    DeviceAccess device_access(const SessionOptions & options) const {
+        DeviceAccess        out;
+        Ort::SessionOptions so;
+        so.SetIntraOpNumThreads(1);
+        for (const auto & ep : options.providers) {
+            if (ep.name != "CPU" && ep.name != "CPUExecutionProvider") append(so, ep);
+            const auto shared = ep.options.find("enable_htp_shared_memory_allocator");
+            if ((ep.name == "QNN" || ep.name == "QNNExecutionProvider") && shared != ep.options.end() && shared->second == "1") out.shared_with_npu = true;
+        }
+        out.graphs = std::make_shared<DeviceGraphs>(env_, std::move(so));
+        return out;
+    }
+
     // Libraries that the application registered with ONNX Runtime come first. Then those that the runtime was built with, of which
     // two cannot be named in the usual way.
     void append(Ort::SessionOptions & so, const ExecutionProvider & ep) const {
@@ -514,7 +645,9 @@ private:
     struct Changes {
         int  accuracy_level   = 0;
         bool linear_attention = false;
-        bool attention        = false; // and other changes that were only tested on the CPU
+        bool attention        = false;
+        bool shares           = true;  // MultiHeadAttention can add to the memory of the cache
+        bool all_cpu          = true;
     };
 
     std::shared_ptr<Ort::Session> open_session(const void * model, size_t size, const Ort::SessionOptions & so, const Changes & changes) const {
@@ -550,8 +683,9 @@ private:
             if (auto changed = rewrite(*memory_blob(model.data(), model.size()))) model = std::move(*changed);
         };
         if (changes.attention) {
-            apply([&](const Blob & graph) { return onnx::fuse_attention(graph, read); });
-            apply(onnx::share_transposed_weights);
+            // WebGPU has GroupQueryAttention only with `causal`.
+            apply([&](const Blob & graph) { return onnx::fuse_attention(graph, read, !changes.all_cpu); });
+            if (changes.all_cpu) apply(onnx::share_transposed_weights);
         }
         if (changes.linear_attention) apply(onnx::fuse_linear_attention);
         apply([&](const Blob & graph) { return onnx::set_accuracy_level(graph, changes.accuracy_level); });
@@ -563,11 +697,11 @@ private:
                 last.clear();
             }
         }
-        return onnx::in_place_caches(*memory_blob(model.data(), model.size()));
+        return onnx::in_place_caches(*memory_blob(model.data(), model.size()), changes.shares);
     }
 
     // The weights are in files: tell ONNX Runtime the file and offset of each, and it maps them.
-    std::unique_ptr<Session> load_mapped(const ModelSource & source, const std::string & file, const Blob & model, Ort::SessionOptions & so, std::string last, const Changes & changes) {
+    std::unique_ptr<Session> load_mapped(const ModelSource & source, const std::string & file, const Blob & model, Ort::SessionOptions & so, const DeviceAccess & device, std::string last, const Changes & changes) {
         const FileRegion self = *model.region();
 
         // ONNX Runtime wants all files under one directory, after resolving symlinks.
@@ -605,12 +739,12 @@ private:
         });
         so.AddConfigEntry(kOrtSessionOptionsModelExternalInitializersFileFolderPath, root.u8string().c_str());
         auto session = open_session(rewritten.data(), rewritten.size(), so, changes);
-        return std::make_unique<OrtSession>(env_, std::move(session), std::vector<BlobPtr>(), in_place, last, onnx::quantizations(model), !onnx::rounds_by_range(model));
+        return std::make_unique<OrtSession>(env_, std::move(session), device, std::vector<BlobPtr>(), in_place, last, onnx::quantizations(model), !onnx::rounds_by_range(model));
     }
 
     // The model is only in memory. Weights in external files are used in place, except those of
     // subgraphs: ONNX Runtime does not find them there, so they are copied into the model.
-    std::unique_ptr<Session> load_memory(const ModelSource & source, const std::string & file, const BlobPtr & model, Ort::SessionOptions & so, std::string last, const Changes & changes) {
+    std::unique_ptr<Session> load_memory(const ModelSource & source, const std::string & file, const BlobPtr & model, Ort::SessionOptions & so, const DeviceAccess & device, std::string last, const Changes & changes) {
         std::vector<BlobPtr>                   keep;
         std::vector<std::basic_string<ORTCHAR_T>> names;
         std::vector<char *>                    buffers;
@@ -644,7 +778,7 @@ private:
         // Without external data, the graph stays as it is: a change would copy all weights.
         std::map<std::string, onnx::InPlace> in_place;
         if (rewritten.empty()) {
-            in_place = onnx::in_place_caches(*model);
+            in_place = onnx::in_place_caches(*model, changes.shares);
             last.clear();
         } else {
             in_place = prepare(rewritten, last, changes, read);
@@ -653,7 +787,7 @@ private:
         const size_t size = rewritten.empty() ? static_cast<size_t>(model->size()) : rewritten.size();
         if (!data) throw Error("the model is not in memory");
         auto session = open_session(data, size, so, changes);
-        return std::make_unique<OrtSession>(env_, std::move(session), std::move(keep), in_place, last, onnx::quantizations(*model), !onnx::rounds_by_range(*model));
+        return std::make_unique<OrtSession>(env_, std::move(session), device, std::move(keep), in_place, last, onnx::quantizations(*model), !onnx::rounds_by_range(*model));
     }
 
     std::string               version_;

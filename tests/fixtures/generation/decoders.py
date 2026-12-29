@@ -6,6 +6,7 @@ They have the same weights and one layer of attention, so all of them give the s
   shared.onnx     GroupQueryAttention, which can add to the same memory
   told.onnx       MultiHeadAttention that is told the length in use, as the decoders that ONNX Runtime's own tools make
   static.onnx     a StaticCache of 24 tokens, written at cache_position by ScatterElements
+  fixed.onnx      static.onnx for one sequence and one token at a time, so that all sizes are known, and without ScatterElements: for WebNN
   scatter.onnx    a StaticCache of 24 tokens, written by TensorScatter, with a mask for all of it
   single.onnx     growing, but takes one token at a time
 And with other logits:
@@ -119,10 +120,11 @@ def added_mask(g, kind, ids, mask, x, k):
 
 def decoder(kind):
     g = Graph()
-    count = 1 if kind == "single" else "sequence_length"
-    ids = g.input("input_ids", ["batch_size", count])
-    static = kind in ("static", "scatter")
-    if kind == "static":
+    count = 1 if kind in ("single", "fixed") else "sequence_length"
+    batch = 1 if kind == "fixed" else "batch_size"
+    ids = g.input("input_ids", [batch, count])
+    static = kind in ("static", "fixed", "scatter")
+    if kind in ("static", "fixed"):
         at = g.input("cache_position", [count])
         x = g("Add", g("Gather", "tokens", ids), g("Gather", "places", at))
     elif kind == "told":
@@ -149,13 +151,17 @@ def decoder(kind):
         q, k, v = (g("Transpose", g("Reshape", t, [0, 0, HEADS, SIZE]), perm=[0, 2, 1, 3]) for t in (q, k, v))
         length = g("Gather", g("Shape", ids), 1)
         if static:
-            shape = ["batch_size", HEADS, ROOM, SIZE]
+            shape = [batch, HEADS, ROOM, SIZE]
             past = [g.input(f"past_key_values.0.{n}", shape, T.FLOAT) for n in ("key", "value")]
             present = [g.output(f"present.0.{n}", shape) for n in ("key", "value")]
             if kind == "scatter":
                 start = g.input("cache_write_indices", ["batch_size"])
                 k, v = (g("TensorScatter", p, t, start, out=o, axis=2) for p, t, o in zip(past, (k, v), present))
                 start = g("Gather", start, 0)
+            elif kind == "fixed": # WebNN of Chrome scatters only to places that are constant, on the CPU
+                here = g("Equal", np.arange(ROOM).reshape(-1, 1), at)
+                k, v = (g("Where", here, t, p, out=o) for p, t, o in zip(past, (k, v), present))
+                start = g("Gather", at, 0)
             else:
                 rows = g("Expand", g("Reshape", at, [1, 1, -1, 1]), g("Shape", k))
                 k, v = (g("ScatterElements", p, rows, t, out=o, axis=2) for p, t, o in zip(past, (k, v), present))
@@ -180,7 +186,7 @@ def decoder(kind):
             columns = g("Range", 0, total, 1)
             rows = g("Unsqueeze", g("Range", start, g("Add", start, length), 1), [1])
             sees = g("LessOrEqual", columns, rows)
-            if kind != "static":
+            if kind not in ("static", "fixed"):
                 sees = g("And", sees, g("Unsqueeze", g("Cast", mask, to=T.BOOL), [1, 2]))
         scores = g("Div", g("MatMul", q, g("Transpose", k, perm=[0, 1, 3, 2])), float(np.sqrt(SIZE)))
         scores = g("Add", scores, added_mask(g, kind, ids, mask, x, k)) if kind in MASKS else g("Where", sees, scores, -1e9)
@@ -191,7 +197,7 @@ def decoder(kind):
         sums = g("Add", g("CumSum", x, 1), g("Unsqueeze", past, [1]))
         g("Gather", sums, -1, out=g.output("present_recurrent.0", ["batch_size", WIDTH]), axis=1)
         y = g("Add", y, g("Mul", sums, 0.1))
-    g("MatMul", g("Add", x, y), "head", out=g.output("logits", ["batch_size", count, VOCAB]))
+    g("MatMul", g("Add", x, y), "head", out=g.output("logits", [batch, count, VOCAB]))
 
     model = h.make_model(h.make_graph(g.nodes, kind, g.inputs, g.outputs, g.constants), ir_version=11 if kind == "scatter" else 8, producer_name="fixture",
                          opset_imports=[h.make_opsetid("", 24 if kind == "scatter" else 17), h.make_opsetid("com.microsoft", 1)])
@@ -201,5 +207,5 @@ def decoder(kind):
         f.write(model.SerializeToString())
 
 
-for kind in ("growing", "combined", "shared", "told", "static", "scatter", "single", "state", *ROTARY, *MASKS):
+for kind in ("growing", "combined", "shared", "told", "static", "fixed", "scatter", "single", "state", *ROTARY, *MASKS):
     decoder(kind)

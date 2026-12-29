@@ -1,4 +1,5 @@
 import { createRuntime } from '/lib/transformers.mjs'
+import { testWebGpu, testWebNn } from './devices.mjs'
 
 const log = (body) => fetch('/log', { method: 'POST', body })
 const served = async () => Number(await (await fetch('/served')).text())
@@ -201,7 +202,17 @@ try {
     const litert = params.has('litert') && (await import('@litertjs/core'))
     if (litert) await litert.loadLiteRt('/npm/@litertjs/core/wasm/')
     else await log('LiteRT is skipped: it needs @litertjs/core next to onnxruntime-web')
+    const adapter = await navigator.gpu?.requestAdapter()
+    const gpu = adapter && (await import('/ort/ort.min.mjs'))
+    if (gpu) gpu.env.logLevel = 'fatal'
+    await log(gpu ? `WebGPU: ${adapter.info.vendor} ${adapter.info.architecture}` : 'WebGPU is skipped: there is no adapter')
+    const webnn = await navigator.ml?.createContext({ deviceType: 'cpu' }).then(() => import('/ort/ort.all.min.mjs'), () => undefined)
+    if (webnn) webnn.env.wasm.numThreads = 1
+    if (webnn) webnn.env.logLevel = 'fatal'
+    else await log('WebNN is skipped: this browser does not have it')
     for (const build of ['jspi', 'asyncify']) {
+      if (webnn) await testWebNn({ ort: webnn, build, createRuntime, fixture, check, log })
+      if (gpu) await testWebGpu({ ort: gpu, build, createRuntime, fixture, check, fails, log })
       await testBuild(ort, build)
       await testOnnxPipelines(ort, build)
       if (litert) await testLiteRt(litert, build)

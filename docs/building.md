@@ -52,4 +52,8 @@ Serve [transformers.mjs](../bindings/web/transformers.mjs) in the same directory
 | Chrome, WebAssembly on the CPU | tested in CI |
 | Android arm64 | tested on a Pixel 7 Pro; CI only builds it |
 | Android armv7 | builds, not run |
-| iOS, WebGPU, other browsers, most GPU and NPU execution providers | not tested |
+| WebNN in Chrome | tested on the CPU (`deviceType: 'cpu'`) |
+| WebGPU in Chrome | tested in CI, on a GPU that the CPU emulates |
+| WebGPU on Linux and in Node.js, with the ONNX Runtime 1.31.1 of `onnxruntime-node` | tested on an emulated GPU |
+| WebGPU on a Pixel 7 Pro | does not work: ONNX Runtime 1.31.1 itself fails in the first run |
+| iOS, other browsers, CUDA, most other GPU and NPU execution providers | not tested |
