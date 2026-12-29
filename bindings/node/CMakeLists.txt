@@ -20,6 +20,9 @@ set_target_properties(transformers-node PROPERTIES PREFIX "" SUFFIX ".node" CXX_
 target_compile_definitions(transformers-node PRIVATE NAPI_VERSION=8)
 target_include_directories(transformers-node SYSTEM PRIVATE ${CMAKE_JS_INC} ${NODE_ADDON_API})
 target_link_libraries(transformers-node PRIVATE tfcpp-c ${CMAKE_JS_LIB})
+if(MSVC)
+    target_link_libraries(transformers-node PRIVATE delayimp) # for /DELAYLOAD of cmake-js; only Visual Studio adds it itself
+endif()
 if(APPLE)
     target_link_options(transformers-node PRIVATE -undefined dynamic_lookup)
 elseif(UNIX)

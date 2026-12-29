@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a branch ends the run of the one before. On main each commit is tested, and leaves its objects for all branches.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
 env:
   ORT: 1.31.1
   LITERT: 2.5.0
@@ -62,12 +67,26 @@ jobs:
       - run: npm install --no-package-lock
       - if: runner.os != 'Windows'
         run: npm run build:node
+      # `npm run build:node`, but with Ninja for ccache, as it takes 12 minutes otherwise. Not with npm, whose PATH has a package `rc`
+      # that CMake takes for the resource compiler.
       - if: runner.os == 'Windows'
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          npm run build:node
+          node node_modules/cmake-js/bin/cmake-js build -d bindings/node --out bindings/node/build --generator "Ninja Multi-Config"
       - run: npm run test:node
+      # Chrome, which the runner has, brings a GPU that the CPU emulates, and onnxruntime-node the provider. Each cache takes seconds
+      # there, so these are only those that use the memory of the GPU in different ways.
+      - if: runner.os == 'Linux'
+        run: |
+          export VK_DRIVER_FILES=/opt/google/chrome/vk_swiftshader_icd.json TFCPP_TEST_PROVIDER=WebGPU
+          export TFCPP_ORT_LIBRARY=$PWD/node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so.1
+          test -f "$VK_DRIVER_FILES" && test -f "$TFCPP_ORT_LIBRARY"
+          build/tests/test_decoder --provider WebGPU growing causal & one=$!
+          build/tests/test_decoder --provider WebGPU shared told & two=$!
+          npm run test:node
+          wait $one
+          wait $two
       - if: runner.os != 'Windows'
         run: python -m pip install --config-settings=build-dir=build/python '.[onnxruntime,test]'
       - if: runner.os == 'Windows'
@@ -117,7 +136,7 @@ jobs:
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with: { key: "web-6.0.13", evict-old-files: job }
       - run: |
-          npm install --prefix ort --ignore-scripts "onnxruntime-web@$ORT" "@litertjs/core@2.6.0"
+          npm install --prefix ort --ignore-scripts "onnxruntime-web@$ORT" "onnxruntime-node@$ORT" "@litertjs/core@2.6.0"
           for async in jspi asyncify; do
             emcmake cmake -B build-web-$async -DTFCPP_WEB_ASYNC=$async
             cmake --build build-web-$async --parallel 4
@@ -127,3 +146,4 @@ jobs:
           build/tfcpp pack dist/fx dist/web/fixtures.gtuf
           build/tfcpp pack tests/fixtures/tflite/text dist/web/text.gtuf
           GTUF_DIR=dist/web node tests/web/run.mjs ort/node_modules/onnxruntime-web/dist build-web-jspi build-web-asyncify
+          VK_DRIVER_FILES=/opt/google/chrome/vk_swiftshader_icd.json node tests/web/node.mjs ort/node_modules/onnxruntime-node build-web-asyncify

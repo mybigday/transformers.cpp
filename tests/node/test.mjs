@@ -9,6 +9,7 @@ import binding from '../../bindings/node/index.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const IDS = [27, 29, 24, 13, 18, 19, 20, 12] // as natively
+const provider = process.env.TFCPP_TEST_PROVIDER ?? 'CPU'
 const options = { max_new_tokens: 8 }
 let dir
 let runtime
@@ -26,7 +27,7 @@ before(async () => {
   json('tokenizer_config.json', { chat_template: '{% for m in messages %}{{ m.content }}{% endfor %}{% for t in tools or [] %} {{ t.name }}{% endfor %}{% if add_generation_prompt %} w3{% endif %}' })
   runtime = await binding.createRuntime({ library: process.env.TFCPP_ORT_LIBRARY })
   model = await runtime.open(dir)
-  generate = await model.pipeline('text-generation', { providers: ['CPU'], intra_op_threads: 1 })
+  generate = await model.pipeline('text-generation', { providers: [provider], intra_op_threads: 1 })
 })
 after(async () => {
   await generate?.release()

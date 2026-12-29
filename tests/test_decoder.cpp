@@ -1,6 +1,6 @@
 // Every kind of cache, with small models that must all give the same logits (fixtures/generation/decoders.py):
 // each step with a cache must be the same as running the whole text again.
-//   test_decoder --provider <name>               the same in the memory of an accelerator, such as WebGPU
+//   test_decoder --provider <name> [cache...]    the same in the memory of an accelerator, such as WebGPU; or only these caches, as they are loaded by default
 //   test_decoder <repo dir> [dtype] [provider]   checks a real model the same way
 #include "check.h"
 #include "ort_library.h"
@@ -342,6 +342,10 @@ int main(int argc, char ** argv) {
         again.batches();
         std::printf("%s%s is ok\n", name.c_str(), fused ? ", fused," : "");
     };
+    if (argc > 3) {
+        for (int i = 3; i < argc; ++i) check(argv[i], true);
+        return 0;
+    }
     for (const bool fused : { false, true }) { // as written, and with attention as one operator
         for (const char * name : { "growing", "causal", "combined", "shared", "told", "static", "scatter", "single", "state", "turned", "table", "sections", "uneven" }) check(name, fused);
     }
