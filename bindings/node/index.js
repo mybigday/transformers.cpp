@@ -7,7 +7,7 @@ const ADDON = 'transformers-node.node'
 // Next to this file: what is published, and what `npm run build:node` makes
 const load = () => {
   const found = [join(__dirname, 'prebuilds', `${process.platform}-${process.arch}`, ADDON), join(__dirname, 'build', 'Release', ADDON)].find((path) => existsSync(path))
-  if (!found) throw new Error(`@fugood/transformers.cpp has no addon for ${process.platform}-${process.arch}: build it with \`npm run build:node\``)
+  if (!found) throw new Error(`transformers.cpp has no addon for ${process.platform}-${process.arch}, only for Linux, macOS and Windows on x64 and arm64`)
   return require(found)
 }
 
@@ -22,6 +22,7 @@ const ortLibrary = () => {
     return '' // the usual name
   }
   const path = join(root, 'bin', 'napi-v6', process.platform, process.arch, LIBRARIES[process.platform] ?? '')
+  if (!existsSync(path)) return '' // it has none for macOS on x64
   // Electron unpacks libraries from its archive.
   return path.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')
 }

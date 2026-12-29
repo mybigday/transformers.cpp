@@ -2,7 +2,7 @@
 name: React Native
 on:
   pull_request:
-    paths: ["bindings/c/**", "bindings/common/**", "bindings/react-native/**", "tests/react-native/**", "cmake/**", package.json, react-native.config.js, transformers-cpp.podspec, .github/workflows/react-native.yml]
+    paths: ["bindings/c/**", "bindings/common/**", "bindings/react-native/**", "tests/react-native/**", "cmake/**", "packages/transformers.rn/**", packages/pack.mjs, package.json, .github/workflows/react-native.yml]
   workflow_dispatch:
 
 permissions:
@@ -27,10 +27,10 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - &app
         run: |
-          npm pack --pack-destination "$RUNNER_TEMP"
+          node packages/pack.mjs --partial transformers.rn && cp dist/npm/transformers.rn-*.tgz "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           npx -y @react-native-community/cli@latest init TfcppTest --version "$REACT_NATIVE" --skip-git-init --install-pods false --pm npm
-          cd TfcppTest && npm install ../fugood-transformers.cpp-*.tgz && cp "$GITHUB_WORKSPACE/tests/react-native/App.tsx" .
+          cd TfcppTest && npm install ../transformers.rn-*.tgz && cp "$GITHUB_WORKSPACE/tests/react-native/App.tsx" .
       - run: cd "$RUNNER_TEMP/TfcppTest/android" && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --console=plain
 
   ios:

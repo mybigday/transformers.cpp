@@ -1,36 +1,16 @@
 {
-  "name": "@fugood/transformers.cpp",
+  "name": "transformers.cpp",
+  "private": true,
   "version": "0.0.1",
-  "description": "Runs the models of transformers.js natively in Node.js and React Native, and on the Web",
+  "description": "Makes the npm packages in packages/",
   "license": "Apache-2.0",
   "author": "Hans <hans.chen@bricks.tools>",
   "repository": { "type": "git", "url": "git+https://github.com/mybigday/transformers.cpp.git" },
-  "main": "bindings/node/index.js",
-  "react-native": "bindings/react-native/index.js",
-  "types": "bindings/common/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./bindings/common/index.d.ts",
-      "react-native": "./bindings/react-native/index.js",
-      "node": "./bindings/node/index.js",
-      "browser": "./bindings/web/dist/transformers.mjs",
-      "default": "./bindings/node/index.js"
-    },
-    "./web/*": "./bindings/web/dist/*",
-    "./package.json": "./package.json"
-  },
-  "files": [
-    "CMakeLists.txt", "cmake", "include", "src", "third_party", "tools/serve/media.*", "tools/serve/api_error.h", "THIRD_PARTY_NOTICES.txt",
-    "bindings/c", "bindings/common", "bindings/node/*.*", "bindings/node/prebuilds", "bindings/react-native", "bindings/web/dist",
-    "react-native.config.js", "transformers-cpp.podspec", "!**/build"
-  ],
   "scripts": {
     "build:web": "bindings/web/build.sh",
     "build:node": "cmake-js build -d bindings/node --out bindings/node/build",
-    "test:node": "node --test tests/node/test.mjs"
+    "test:node": "node --test tests/node/test.mjs",
+    "pack": "node packages/pack.mjs"
   },
-  "peerDependencies": { "onnxruntime-node": ">=1.31.0", "onnxruntime-web": ">=1.31.0", "react-native": "*" },
-  "peerDependenciesMeta": { "onnxruntime-node": { "optional": true }, "onnxruntime-web": { "optional": true }, "react-native": { "optional": true } },
-  "devDependencies": { "cmake-js": "^7.3.1", "node-addon-api": "^8.5.0", "onnxruntime-node": "1.31.1" },
-  "binary": { "napi_versions": [8] }
+  "devDependencies": { "cmake-js": "^7.3.1", "node-addon-api": "^8.5.0", "onnxruntime-node": "1.31.1", "typescript": "~6.0.0" }
 }

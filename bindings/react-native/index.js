@@ -5,9 +5,9 @@ let native
 
 // The functions of ../node/addon.cpp: those that take long get done(error, result) here instead of returning a promise.
 const load = () => {
-  if (!NativeModules.TransformersCpp) throw new Error('@fugood/transformers.cpp is not linked: build the app again')
+  if (!NativeModules.TransformersCpp) throw new Error('transformers.rn is not linked: build the app again')
   const error = NativeModules.TransformersCpp.install()
-  if (error) throw new Error(`@fugood/transformers.cpp: ${error}`)
+  if (error) throw new Error(`transformers.rn: ${error}`)
   const module = global.__transformersCpp
   const promised = (start) =>
     new Promise((resolve, reject) => {

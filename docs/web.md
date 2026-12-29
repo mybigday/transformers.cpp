@@ -1,10 +1,10 @@
 # Web
 
-The page brings the runtime, and all tasks work as they do natively. [Building](building.md#for-the-web) says how to make the files, and the comments in [transformers.mjs](../bindings/web/transformers.mjs) describe all options.
+The page brings the runtime, and all tasks work as they do natively. The npm package is `transformers.wasm`, which is not published yet; [Building](building.md#for-the-web) says how to make the files, and the comments in [transformers.mjs](../bindings/web/transformers.mjs) describe all options.
 
 ```js
 import * as ort from 'onnxruntime-web'
-import { createRuntime } from './transformers.mjs'
+import { createRuntime } from 'transformers.wasm'
 
 const runtime = await createRuntime({ ort })
 const model = await runtime.open('whisper-tiny.gtuf') // a URL, a File, or { name: File or URL, ... }
