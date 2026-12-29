@@ -4,8 +4,6 @@ GTUF (General Transformers Unified Format, `.gtuf`) holds a whole model repo in 
 
 > **Status: draft.** The format may still change in ways that older readers do not know, until other projects have tried it. Keep the original repo of a model, so that you can pack it again. Comments are welcome in the [issues](https://github.com/mybigday/transformers.cpp/issues).
 
-It is a community format, not affiliated with Hugging Face or its Transformers library.
-
 ## Layout
 
 All integers are little-endian.

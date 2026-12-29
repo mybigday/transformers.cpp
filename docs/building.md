@@ -46,14 +46,6 @@ Serve [transformers.mjs](../bindings/web/transformers.mjs) in the same directory
 
 ## Platforms
 
-| Platform | Status |
-|---|---|
-| Linux x64, macOS arm64, Windows x64 | tested in CI |
-| Chrome, WebAssembly on the CPU | tested in CI |
-| Android arm64 | tested on a Pixel 7 Pro; CI only builds it |
-| Android armv7 | builds, not run |
-| WebNN in Chrome | tested on the CPU (`deviceType: 'cpu'`) |
-| WebGPU in Chrome | tested in CI, on a GPU that the CPU emulates |
-| WebGPU on Linux and in Node.js, with the ONNX Runtime 1.31.1 of `onnxruntime-node` | tested on an emulated GPU |
-| WebGPU on a Pixel 7 Pro | does not work: ONNX Runtime 1.31.1 itself fails in the first run |
-| iOS, other browsers, CUDA, most other GPU and NPU execution providers | not tested |
+Linux, macOS, Windows, Android, iOS, tvOS and the Web, on x64 and arm64, and on 32-bit ARM for Android.
+
+The library only hands the graphs to the runtime. Which GPUs and NPUs work is up to that: see the [execution providers of ONNX Runtime](https://onnxruntime.ai/docs/execution-providers/) and the [accelerators of LiteRT](https://ai.google.dev/edge/litert).

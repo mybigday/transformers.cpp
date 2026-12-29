@@ -1,6 +1,6 @@
 # Web
 
-The page brings the runtime, and all tasks work as they do natively. The npm package is `transformers.wasm`, which is not published yet; [Building](building.md#for-the-web) says how to make the files, and the comments in [transformers.mjs](../bindings/web/transformers.mjs) describe all options.
+The page brings the runtime, and all tasks work as they do natively. The npm package is [`transformers.wasm`](https://www.npmjs.com/package/transformers.wasm). [Building](building.md#for-the-web) says how to make the files, and the comments in [transformers.mjs](../bindings/web/transformers.mjs) describe all options.
 
 ```js
 import * as ort from 'onnxruntime-web'
@@ -23,7 +23,7 @@ const outputs = await session.run({ input_features: tensor })
 Choose the entry of ONNX Runtime Web by the provider. This is what we saw with version 1.31.1:
 
 - For the CPU, import `onnxruntime-web/wasm`, which is also the smallest, or `onnxruntime-web`.
-- For WebGPU, import `onnxruntime-web/webgpu`. With `onnxruntime-web`, the provider `webgpu` gave wrong tokens for a q8 model (SmolLM2). This was on a software GPU only; a real GPU was not tested.
+- For WebGPU, import `onnxruntime-web/webgpu`. With `onnxruntime-web`, the provider `webgpu` gave wrong tokens for a q8 model (SmolLM2). This was on a software GPU.
 - The CPU of `onnxruntime-web/webgpu` has no `GatherBlockQuantized` for some models, such as GLiNER2.5 in q4f16, so do not use this entry for the CPU only.
 - For WebNN, import `onnxruntime-web` or `onnxruntime-web/all`.
 

@@ -1,5 +1,8 @@
 # transformers.cpp
 
+[![CI](https://github.com/mybigday/transformers.cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/mybigday/transformers.cpp/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Run [transformers.js](https://github.com/huggingface/transformers.js) models natively and on the Web, from C++17 or JavaScript.
 
 - **One interface for each task**, whatever the model is, with the task names and options of Hugging Face `transformers`.
@@ -8,6 +11,12 @@ Run [transformers.js](https://github.com/huggingface/transformers.js) models nat
 - **Fast and small in memory**: see the [benchmarks](docs/benchmarks.md) next to transformers.js, llama.cpp and whisper.cpp.
 
 The project is young, and its API can still change.
+
+| Package | For | |
+|---|---|---|
+| [@fugood/transformers.node](https://www.npmjs.com/package/@fugood/transformers.node) | Node.js and Electron | [![npm](https://img.shields.io/npm/v/@fugood/transformers.node.svg)](https://www.npmjs.com/package/@fugood/transformers.node) |
+| [transformers.rn](https://www.npmjs.com/package/transformers.rn) | React Native | [![npm](https://img.shields.io/npm/v/transformers.rn.svg)](https://www.npmjs.com/package/transformers.rn) |
+| [transformers.wasm](https://www.npmjs.com/package/transformers.wasm) | the Web | [![npm](https://img.shields.io/npm/v/transformers.wasm.svg)](https://www.npmjs.com/package/transformers.wasm) |
 
 ## Quick start
 
@@ -124,4 +133,15 @@ Reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). P
 
 ## License
 
-Apache-2.0. Third-party code has its own licenses: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) has those of all that can be part of a build, so keep it with programs that you distribute. The prompts of the decision models in `src/models/decision` follow [open-jev](https://github.com/nico-martin/open-jev) ([license](third_party/open-jev/LICENSE)) and the chat templates of the models. Not affiliated with Hugging Face.
+Apache-2.0. Third-party code has its own licenses: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) has those of all that can be part of a build, so keep it with programs that you distribute. The prompts of the decision models in `src/models/decision` follow [open-jev](https://github.com/nico-martin/open-jev) ([license](third_party/open-jev/LICENSE)) and the chat templates of the models.
+
+---
+
+<p align="center">
+  <a href="https://bricks.tools">
+    <img width="90px" src="https://avatars.githubusercontent.com/u/17320237?s=200&v=4">
+  </a>
+  <p align="center">
+    Built and maintained by <a href="https://bricks.tools">BRICKS</a>.
+  </p>
+</p>

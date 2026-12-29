@@ -2,11 +2,11 @@
 
 | | npm package |
 |---|---|
-| Node.js and Electron | `@fugood/transformers.node` |
-| React Native | `transformers.rn` |
-| [Web](web.md) | `transformers.wasm` |
+| Node.js and Electron | [`@fugood/transformers.node`](https://www.npmjs.com/package/@fugood/transformers.node) |
+| React Native | [`transformers.rn`](https://www.npmjs.com/package/transformers.rn) |
+| [Web](web.md) | [`transformers.wasm`](https://www.npmjs.com/package/transformers.wasm) |
 
-They have the same interface, the first two with the native library below it. They are not published yet; [Building](#building) says how to make them.
+They have the same interface, the first two with the native library below it. [Building](#building) says how to make them.
 
 ```js
 import { createRuntime } from '@fugood/transformers.node' // or 'transformers.rn'
@@ -43,7 +43,7 @@ await stream.finish()
 
 In Node.js and Electron the package uses the library of [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node) 1.31 or later when it is installed. Both can be used in one process, as the library is loaded only once. `onnxruntime-node` has none for macOS on x64, so there you give the path of one as `library`.
 
-An Android app gets ONNX Runtime from Maven. `transformersCpp.onnxruntime` in `gradle.properties` changes the package, or leaves it out with `none`. On iOS and tvOS it comes from the pod `onnxruntime-c` 1.31 or later. CocoaPods has only 1.30 so far, so the Podfile of the app has to name another source, such as `pod 'onnxruntime-c', :git => 'https://github.com/mybigday/bricks-onnxruntime-ios.git', :tag => 'v1.31.1'`.
+An Android app gets ONNX Runtime from Maven. `transformersCpp.onnxruntime` in `gradle.properties` changes the package, or leaves it out with `none`. For the Qualcomm NPU, add `com.qualcomm.qti:onnxruntime-android-qnn` and `com.qualcomm.qti:qnn-runtime` to the app and call `runtime.registerProvider()`, as described above; the [documentation of the QNN execution provider](https://github.com/onnxruntime/onnxruntime-qnn/blob/main/docs/execution_providers/QNN-ExecutionProvider.md#pre-built-packages) says which versions belong together. On iOS and tvOS it comes from the pod `onnxruntime-c` 1.31 or later. CocoaPods has only 1.30 so far, so the Podfile of the app has to name another source, such as `pod 'onnxruntime-c', :git => 'https://github.com/mybigday/bricks-onnxruntime-ios.git', :tag => 'v1.31.1'`.
 
 ## Building
 

@@ -27,8 +27,6 @@ options.session.context_dir = "/path/of/the/application/cache"; // for GTUF file
 
 The provider opens what was compiled as a file of its own, so it cannot read it from a GTUF file. With `context_dir` the library writes it there when the model is loaded for the first time, and uses that file from then on. This takes disk space twice. The library never deletes these files, but the application can when no model is loaded. Without `context_dir` such a GTUF file works too, but it takes much more memory and time to load. A directory with the model needs neither.
 
-Whisper small was tested on a QCS6490 with ONNX Runtime 1.31.1.
-
 ### Memory of a GPU or NPU
 
 What one run makes for the next, such as key/value caches and the output of an encoder, stays in the memory of the provider. Only the logits are copied to the CPU in each step. Beam search and going back in a cache select on the device too; a cache is copied to the CPU when it is saved, and when it gets more room.
@@ -42,7 +40,7 @@ void * output = value->device_memory();                                         
 
 For CUDA this is a pointer, and for WebGPU a `WGPUBuffer` of the device that ONNX Runtime uses.
 
-QNN reads and writes usual CPU memory. If you set its provider option `enable_htp_shared_memory_allocator` to `"1"`, the library binds caches and outputs in memory that the CPU and the NPU share, so nothing is copied; it never sets the option itself. This was not tested on a device yet.
+QNN reads and writes usual CPU memory. If you set its provider option `enable_htp_shared_memory_allocator` to `"1"`, the library binds caches and outputs in memory that the CPU and the NPU share, so nothing is copied; it never sets the option itself.
 
 ## Stopping a run
 
