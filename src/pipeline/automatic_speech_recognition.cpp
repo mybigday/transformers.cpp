@@ -70,7 +70,13 @@ private:
             longer = audio;
             longer.samples.resize(samples);
         }
-        const auto parts = model_->remembers() ? std::vector<Window>{ { 0, samples, 0, samples } } : windows(samples, unit, extract.sampling_rate(), options, 30, 3);
+        auto parts = model_->remembers() ? std::vector<Window>{ { 0, samples, 0, samples } } : windows(samples, unit, extract.sampling_rate(), options, 30, 3);
+        if (parts.size() > 1) {
+            // Without overlap the last one can be too short for a single frame, so it gets more context, up to a second.
+            auto &       last   = parts.back();
+            const size_t length = parts.front().end - parts.front().begin, enough = std::min(length, static_cast<size_t>(rate));
+            while (last.end - last.begin < enough && last.end - last.begin + unit <= length && last.begin >= unit) last.begin -= unit;
+        }
 
         Decoding                decoding(*tokenizer_, space_);
         std::vector<TimedToken> tokens;

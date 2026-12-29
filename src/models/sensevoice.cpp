@@ -1,5 +1,6 @@
 #include "models/common/ctc_model.h"
 #include "models/common/check_speech_options.h"
+#include "models/common/speech_language.h"
 #include "core/register.h"
 #include "transformers/error.h"
 #include "utils/string.h"
@@ -16,7 +17,7 @@ public:
 
     std::unique_ptr<Stream> begin(const AutomaticSpeechRecognition::Options & options) override {
         check_only_transcribes(options, "sensevoice", true);
-        ValueMap inputs{ { "language", choice("lid_dict", options.language.empty() ? config_.value("default_language", "auto") : options.language) },
+        ValueMap inputs{ { "language", choice("lid_dict", options.language.empty() ? config_.value("default_language", "auto") : language_code(options.language)) },
                          { "textnorm", choice("textnorm_dict", config_.value("default_textnorm", "woitn")) } };
         return CtcModel::begin(std::move(inputs), 4, [tokenizer = tokenizer_](int64_t id) {
             return tag_name(tokenizer->id_to_token(id)).value_or("");
@@ -24,6 +25,16 @@ public:
     }
 
 private:
+    // The dictionary also has keys that are not languages, such as "auto".
+    std::string language_code(const std::string & language) const {
+        if (const auto it = config_.find("lid_dict"); it != config_.end() && it->contains(language)) return language;
+        try {
+            return speech_language(language);
+        } catch (const Error &) {
+            return language; // choice() tells which ones there are
+        }
+    }
+
     ValuePtr choice(const char * dictionary, const std::string & key) const {
         const auto it = config_.find(dictionary);
         if (it == config_.end() || !it->contains(key)) {

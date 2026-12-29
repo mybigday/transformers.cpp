@@ -26,12 +26,12 @@ namespace {
 const auto backend = std::make_shared<FakeBackend>();
 
 // A model whose tokens are 0 for the blank, then a word or a part of one each.
-const std::vector<std::string> kPieces{ "<b>", "\u2581one", "\u2581two", "\u2581th", "ree", ".", "\u4eca", "\u5929" };
+const std::vector<std::string> kPieces{ "<b>", "\u2581one", "\u2581two", "\u2581th", "ree", ".", "\u4eca", "\u5929", "<|yue|>" };
 
 std::shared_ptr<Pipeline<Task>> make(const fs::path & dir, const json & config, const json & features, const std::map<std::string, Graph> & graphs) {
     json vocab;
     for (size_t i = 0; i < kPieces.size(); ++i) vocab[kPieces[i]] = i;
-    write(dir / "tokenizer.json", json{ { "added_tokens", { { { "id", 0 }, { "content", "<b>" }, { "special", true } } } },
+    write(dir / "tokenizer.json", json{ { "added_tokens", { { { "id", 0 }, { "content", "<b>" }, { "special", true } }, { { "id", 8 }, { "content", "<|yue|>" }, { "special", true } } } },
                                         { "decoder", { { "type", "Metaspace" }, { "replacement", "\u2581" }, { "prepend_scheme", "always" } } },
                                         { "model", { { "type", "WordLevel" }, { "unk_token", "<b>" }, { "vocab", vocab } } } }
                                       .dump());
@@ -102,6 +102,13 @@ void test_ctc(const fs::path & dir) {
         CHECK(split.text == whole.text && shown == split.text && split.chunks.size() == whole.chunks.size());
         for (size_t i = 0; i < whole.chunks.size(); ++i) CHECK(split.chunks[i].text == whole.chunks[i].text && near(split.chunks[i].start, whole.chunks[i].start) && near(split.chunks[i].end, whole.chunks[i].end));
     }
+    o.stride_length_s = 0;
+    for (const double length : { 1.3, 1.7, 3.0 }) {
+        o.chunk_length_s = length;
+        shown.clear();
+        CHECK(p->run(audio, o).text == whole.text && shown == whole.text);
+    }
+    o.stride_length_s.reset();
     o.chunk_length_s = 1;
     o.on_text        = [](size_t, const std::string &) { return false; };
     CHECK(p->run(audio, o).finish == FinishReason::cancelled);
@@ -124,6 +131,56 @@ void test_ctc(const fs::path & dir) {
         return ValueMap{ { "logits", make_value(t) } };
     };
     CHECK_ERROR(make(dir, { { "model_type", "wav2vec2" }, { "architectures", { "Wav2Vec2ForCTC" } } }, kWaveform, { { "model", broken } })->run(audio_of({ 1 })), "NaN");
+}
+
+void test_sensevoice(const fs::path & dir) {
+    int64_t              language = -1;
+    std::vector<int64_t> frames;
+    // Four tags, of which the first is the language, then "one" in the last frame
+    const Graph graph{ { info("input_features", DType::f32, { 1, -1, 560 }), info("attention_mask", DType::i64, { 1, -1 }), info("language", DType::i64, { 1 }), info("textnorm", DType::i64, { 1 }) },
+                       { info("logits", DType::f32, { 1, -1, 9 }) }, [&](const ValueMap & in) {
+        language = in.at("language")->to_cpu().as<int64_t>()[0];
+        CHECK(in.at("textnorm")->to_cpu().as<int64_t>()[0] == 15);
+        frames.push_back(in.at("input_features")->shape()[1]);
+        std::vector<int> ids(static_cast<size_t>(frames.back()) + 4, 0);
+        ids.front() = 8;
+        ids[1]      = 2; // a tag is not text
+        ids.back()  = 1;
+        return ValueMap{ { "logits", make_value(one_hot({ 1, frames.back() + 4, 9 }, ids)) } };
+    } };
+    const auto p = make(dir, { { "model_type", "sensevoice" }, { "blank_id", 0 }, { "lid_dict", { { "auto", 0 }, { "zh", 3 }, { "en", 4 }, { "yue", 7 }, { "ja", 11 }, { "ko", 12 } } }, { "textnorm_dict", { { "withitn", 14 }, { "woitn", 15 } } } },
+                        { { "feature_extractor_type", "SenseVoiceFeatureExtractor" }, { "sampling_rate", 16000 }, { "cmvn_shift", std::vector<float>(560, 0.0f) }, { "cmvn_scale", std::vector<float>(560, 1.0f) } }, { { "model", graph } });
+    const auto  audio = [](size_t samples) { return Audio{ std::vector<float>(samples, 0.1f), 16000 }; };
+    Task::Options o;
+    const std::pair<const char *, int64_t> languages[] = { { "", 0 }, { "auto", 0 }, { "yue", 7 }, { "YUE", 7 }, { "<|yue|>", 7 }, { "Cantonese", 7 }, { "chinese", 3 }, { "Mandarin", 3 }, { "English", 4 }, { "japanese", 11 }, { "korean", 12 } };
+    for (const auto & [name, id] : languages) {
+        o.language     = name;
+        const auto out = p->run(audio(16000), o);
+        CHECK(language == id && out.text == "one" && out.language == "yue");
+    }
+    for (const char * name : { "french", "klingon" }) {
+        o.language = name;
+        CHECK_ERROR(p->run(audio(16000), o), "only: auto, en, ja, ko, yue, zh");
+    }
+
+    // 96 frames of the filter bank are 16 for the model, and one more is another.
+    const std::pair<size_t, int64_t> lengths[] = { { 400, 1 }, { 15759, 16 }, { 15760, 17 } };
+    for (const auto & [samples, count] : lengths) {
+        frames.clear();
+        p->run(audio(samples));
+        CHECK(frames == std::vector<int64_t>{ count });
+    }
+    for (const size_t samples : { 1, 160, 399 }) CHECK_ERROR(p->run(audio(samples)), "too short");
+
+    // However little is left for the last window, it is heard, and no window is longer than the caller wants.
+    o                 = {};
+    o.chunk_length_s  = 1.92;
+    o.stride_length_s = 0;
+    for (const size_t rest : { 1, 100, 399, 400, 960, 5000 }) {
+        frames.clear();
+        p->run(audio(30720 + rest), o);
+        CHECK(frames.size() == 2 && frames[0] == 32 && frames[1] >= 16 && frames[1] <= 32);
+    }
 }
 
 // The state is how many tokens the decoder has seen, and the last one. A frame says a token and a duration: 10 * d + id.
@@ -380,6 +437,7 @@ int main() {
     test_utils();
     TempDir tmp;
     test_ctc(tmp.path / "ctc");
+    test_sensevoice(tmp.path / "sensevoice");
     test_tdt(tmp.path / "tdt");
     test_zipformer(tmp.path / "zipformer");
     test_static_whisper(tmp.path / "whisper");
