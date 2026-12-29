@@ -3,7 +3,7 @@ name: Docs
 on:
   push:
     branches: [main, "feat/**"]
-    paths: &sources [README.md, "docs/**", "include/**", bindings/web/transformers.mjs, .github/workflows/docs.yml]
+    paths: &sources [README.md, "docs/**", "include/**", bindings/web/transformers.d.mts, bindings/common/tasks.d.ts, .github/workflows/docs.yml]
   pull_request:
     paths: *sources
   workflow_dispatch:

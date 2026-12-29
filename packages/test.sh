@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the packages for Node.js and the Web, as `npm run pack` made them, into a new project, and uses them there.
+# Installs the packages for Node.js and the Web, as `npm run pack` made them, into a new project, and uses them there. Checks the types of all.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 project=$(mktemp -d)
@@ -7,14 +7,16 @@ trap 'rm -rf "$project"' EXIT
 cd "$project"
 echo '{ "private": true, "type": "module" }' > package.json
 npm install --no-audit --no-fund --ignore-scripts "$root"/dist/npm/fugood-transformers.node-*.tgz "$root"/dist/npm/transformers.wasm-*.tgz onnxruntime-node@1.31.1 onnxruntime-web@1.31.1
-cat > types.ts <<'END'
-import { createRuntime as native } from '@fugood/transformers.node'
-import { createRuntime as web } from 'transformers.wasm'
-import * as ort from 'onnxruntime-web'
-export const one = async () => (await (await native()).open('dir')).pipeline('text-generation', { dtype: 'q8' })
-export const two = async () => (await (await web({ ort })).open('a.gtuf')).pipeline('text-generation', { dtype: 'q8' })
-END
+# That of React Native is only for its types here.
+mkdir node_modules/transformers.rn
+tar -xzf "$root"/dist/npm/transformers.rn-*.tgz -C node_modules/transformers.rn --strip-components 1
+cp "$root/tests/types.ts" .
 "$root/node_modules/.bin/tsc" --ignoreConfig --noEmit --strict --target esnext --module nodenext --lib esnext,dom,dom.iterable types.ts
+"$root/node_modules/.bin/tsc" --ignoreConfig --noEmit --strict --target esnext --module esnext --moduleResolution bundler --lib esnext,dom,dom.iterable types.ts
+# All tasks have types.
+sed -n 's/.*static constexpr const char \* name = "\([a-z0-9-]*\)".*/\1/p' "$root/include/transformers/tasks.h" | sort > tasks.cpp.txt
+sed -n "/^export interface Tasks</,/^}/s/^  '\\{0,1\\}\\([a-z0-9-]*\\)'\\{0,1\\}: Of<.*/\\1/p" "$root/bindings/common/tasks.d.ts" | sort > tasks.ts.txt
+diff tasks.cpp.txt tasks.ts.txt
 cat > use.js <<'END'
 import { createRuntime } from '@fugood/transformers.node'
 import { createRuntime as web } from 'transformers.wasm'

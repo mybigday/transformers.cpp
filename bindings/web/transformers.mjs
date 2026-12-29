@@ -1,110 +1,4 @@
-/**
- * transformers.cpp for the Web. Runs models with the runtime that the page already has: onnxruntime-web for .onnx files, and
- * LiteRT.js for .tflite files.
- *
- * ```js
- * import * as ort from 'onnxruntime-web'
- * const rt = await createRuntime({ ort })
- * const model = await rt.open(fileOrUrl)              // GTUF, or { 'config.json': Blob, ... }
- * const classify = await model.pipeline('text-classification')
- * const labels = await classify('I love this!')
- *
- * import * as litert from '@litertjs/core'
- * await litert.loadLiteRt('/path/to/@litertjs/core/wasm/')
- * const rt = await createRuntime({ litert })          // the rest is the same
- * ```
- *
- * Or only a graph:
- *
- * ```js
- * const session = await model.load('onnx/model_q4.onnx', { providers: ['webgpu'] })
- * const { logits } = await session.run({ input_ids: new ort.Tensor('int64', ...) })
- * ```
- * @module transformers
- */
-
-/**
- * Where a file is.
- * @typedef {Blob | BufferSource | string | URL} Source
- */
-
-/**
- * How a graph runs.
- * @typedef {object} SessionOptions
- * @property {(string | object)[]} [providers] Execution providers of the runtime, in order of preference.
- * @property {object} [config] Passed to the runtime as it is.
- */
-
-/**
- * @typedef {object} LoadOnlyOptions
- * @property {'cpu' | 'gpu-buffer' | 'ml-tensor'} [output_location] Where onnxruntime-web leaves the outputs of a graph: `'cpu'` by default,
- *   `'gpu-buffer'` with WebGPU, or `'ml-tensor'` with WebNN. The page has to call `dispose()` of each tensor that is not on the CPU.
- *   Inputs can be there too: `ort.Tensor.fromGpuBuffer()` and `fromMLTensor()`. Pipelines keep on the device what the next run needs, such as key/value caches, without this.
- */
-
-/**
- * How a graph is loaded.
- * @typedef {SessionOptions & LoadOnlyOptions} GraphOptions
- */
-
-/**
- * @typedef {object} PipelineOnlyOptions
- * @property {string} [dtype] Which files to use, such as `'q8'`.
- * @property {string} [subfolder] Of the graphs; `'onnx'` by default.
- * @property {Record<string, string>} [graph_dtypes] The dtype of single graphs, by file name without the suffix.
- * @property {Record<string, Model>} [parts] Other opened models that this one needs.
- */
-
-/**
- * How a pipeline is loaded.
- * @typedef {SessionOptions & PipelineOnlyOptions} PipelineOptions
- */
-
-/**
- * Runs a task: `await run(input, options)`. An array of inputs gives an array of outputs. A chat is an array of messages. An image is
- * `{ data, width, height }` such as ImageData, and an audio `{ data: Float32Array, sampling_rate }`.
- *
- * Options have the names of transformers, such as `top_k` and `max_new_tokens`. `on_text(text, input)` gets text as it is made, and
- * ends it by returning false. `reuse_cache` keeps the cache of a chat for its next turn.
- *
- * An input that is a chat can also be `{ messages, tools, add_generation_prompt, ... }`, with what else its template takes.
- *
- * Voice activity detection also has `stream(sampling_rate, options)`, for audio that is still coming.
- *
- * Call `release()` when it is not needed any more.
- * @typedef {((input: any, options?: object) => Promise<any>) & { stream: (sampling_rate: number, options?: object) => Promise<SpeechStream>, release: () => Promise<void> }} Pipeline
- */
-
-/**
- * Where someone speaks in audio that is still coming. Events are `{ type: 'start' | 'speech' | 'end', probability, samples, segment }`.
- * @typedef {object} SpeechStream
- * @property {(samples: Float32Array) => Promise<{ events: object[], speaking: boolean, time: number, probability: number }>} push Parts of any length.
- * @property {() => Promise<object>} finish The audio is over: returns what push() does, and is ready for another audio.
- * @property {(options: object) => Promise<void>} setOptions From the next frame on.
- * @property {() => Promise<void>} reset Forgets everything, for another audio.
- * @property {() => Promise<void>} release Frees it.
- */
-
-/**
- * A graph that is loaded.
- * @typedef {object} Session
- * @property {object[]} inputs Name, type and shape of each input.
- * @property {object[]} outputs The same of each output.
- * @property {(feeds: Record<string, object>) => Promise<Record<string, object>>} run Takes and returns tensors by name.
- * @property {() => Promise<void>} release Frees it.
- */
-
-/**
- * A model that is open.
- * @typedef {object} Model
- * @property {{ name: string, size: number }[]} files
- * @property {(name: string) => Promise<string>} text Reads a file as text.
- * @property {(name: string) => Promise<any>} json Reads a file as JSON.
- * @property {(file: string, options?: GraphOptions) => Promise<Session>} load Loads one graph.
- * @property {(task: string, options?: PipelineOptions) => Promise<Pipeline>} pipeline Makes a function that runs a task.
- * @property {(chat: object[] | object) => Promise<string>} chatText The text that the model gets for a chat, by its template.
- * @property {() => Promise<void>} close Frees it, except for what pipelines and sessions still need.
- */
+// transformers.cpp for the Web. transformers.d.mts has its types and the documentation.
 
 // By onnx.TensorProto.DataType. `array` is undefined for types that ONNX Runtime Web has no array for.
 const DTYPES = {
@@ -446,12 +340,6 @@ export class Runtime {
     return text
   }
 
-  /**
-   * Opens a model.
-   * @param {Source | Record<string, Source>} source A GTUF file, or the files of a repo by name.
-   * @param {{ fetch?: RequestInit }} [options] `fetch` is used for every request to a URL.
-   * @returns {Promise<Model>}
-   */
   async open(source, options = {}) {
     const isFile = source instanceof Blob || source instanceof ArrayBuffer || ArrayBuffer.isView(source) || isUrl(source)
     let pointer
@@ -580,21 +468,6 @@ export class Runtime {
   }
 }
 
-/**
- * The runtimes of the page: one of `ort` and `litert`, or both.
- * @typedef {object} RuntimeOptions
- * @property {object} [ort] The onnxruntime-web module of the page, or onnxruntime-node in Node.js, for .onnx files.
- * @property {object} [litert] The module of LiteRT.js of the page, after its loadLiteRt(), for .tflite files. Its sessions take
- *   and return tensors as { type, data, dims }.
- * @property {'jspi' | 'asyncify'} [build] Which build to load; by default the best one that works here.
- * @property {(file: string) => string} [locateFile] Where the .wasm file is.
- */
-
-/**
- * Loads the library.
- * @param {RuntimeOptions} options
- * @returns {Promise<Runtime>}
- */
 export async function createRuntime({ ort, litert, build = 'Suspending' in WebAssembly ? 'jspi' : 'asyncify', locateFile }) {
   const { default: createModule } = build === 'jspi' ? await import('./tfcpp.jspi.mjs') : await import('./tfcpp.asyncify.mjs')
   if (!ort && !litert) throw new TypeError('createRuntime() needs a runtime: { ort } or { litert }')

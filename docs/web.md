@@ -1,6 +1,6 @@
 # Web
 
-The page brings the runtime, and all tasks work as they do natively. The npm package is [`transformers.wasm`](https://www.npmjs.com/package/transformers.wasm). [Building](building.md#for-the-web) says how to make the files, and the comments in [transformers.mjs](../bindings/web/transformers.mjs) describe all options.
+The page brings the runtime, and all tasks work as they do natively. The npm package is [`transformers.wasm`](https://www.npmjs.com/package/transformers.wasm). [Building](building.md#for-the-web) says how to make the files, and [transformers.d.mts](../bindings/web/transformers.d.mts) describes all options.
 
 ```js
 import * as ort from 'onnxruntime-web'
