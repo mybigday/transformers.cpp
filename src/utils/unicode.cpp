@@ -185,9 +185,30 @@ Regex::Regex(const std::string & pattern, uint32_t options) {
     code_ = std::shared_ptr<void>(code, [](void * p) { pcre2_code_free(static_cast<pcre2_code *>(p)); });
 }
 
+namespace {
+
+// \u0041 of Oniguruma is \x{0041} here
+std::string with_known_escapes(const std::string & pattern) {
+    std::string out;
+    for (size_t i = 0; i < pattern.size(); ++i) {
+        const auto is_hex = [](unsigned char c) { return std::isxdigit(c) != 0; };
+        if (pattern[i] != '\\' || i + 1 == pattern.size()) {
+            out += pattern[i];
+        } else if (pattern[i + 1] == 'u' && i + 6 <= pattern.size() && std::all_of(pattern.begin() + static_cast<std::ptrdiff_t>(i + 2), pattern.begin() + static_cast<std::ptrdiff_t>(i + 6), is_hex)) {
+            out.append("\\x{").append(pattern, i + 2, 4) += '}';
+            i += 5;
+        } else {
+            out.append(pattern, i++, 2);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 // Oniguruma, which the reference implementation has, knows intersections such as [\p{P}&&[^.]]. Without that option they would
 // quietly mean something else.
-Regex::Regex(const std::string & pattern) : Regex(pattern, PCRE2_UCP | (pattern.find("&&") != std::string::npos ? PCRE2_ALT_EXTENDED_CLASS : 0)) {}
+Regex::Regex(const std::string & pattern) : Regex(with_known_escapes(pattern), PCRE2_UCP | (pattern.find("&&") != std::string::npos ? PCRE2_ALT_EXTENDED_CLASS : 0)) {}
 
 Regex Regex::literal(const std::string & text) {
     return Regex(text, PCRE2_LITERAL);
