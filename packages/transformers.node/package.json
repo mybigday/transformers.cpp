@@ -1,0 +1,17 @@
+{
+  "name": "@fugood/transformers.node",
+  "description": "Runs the models of transformers.js natively in Node.js and Electron, with ONNX Runtime or LiteRT",
+  "keywords": ["transformers", "onnx", "onnxruntime", "litert", "machine-learning", "llm", "speech-recognition", "electron", "native"],
+  "main": "./bindings/node/index.js",
+  "types": "./bindings/common/index.d.ts",
+  "exports": {
+    ".": { "types": "./bindings/common/index.d.ts", "default": "./bindings/node/index.js" },
+    "./package.json": "./package.json"
+  },
+  "engines": { "node": ">=18" },
+  "os": ["linux", "darwin", "win32"],
+  "cpu": ["x64", "arm64"],
+  "publishConfig": { "access": "public" },
+  "peerDependencies": { "onnxruntime-node": ">=1.31.0" },
+  "peerDependenciesMeta": { "onnxruntime-node": { "optional": true } }
+}

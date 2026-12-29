@@ -1,9 +1,15 @@
 # Node.js and React Native
 
-The package `@fugood/transformers.cpp` has the same interface as [on the Web](web.md), with the native library below it. It is not published yet; [Building](#building) says how to make it.
+| | npm package |
+|---|---|
+| Node.js and Electron | `@fugood/transformers.node` |
+| React Native | `transformers.rn` |
+| [Web](web.md) | `transformers.wasm` |
+
+They have the same interface, the first two with the native library below it. They are not published yet; [Building](#building) says how to make them.
 
 ```js
-import { createRuntime } from '@fugood/transformers.cpp'
+import { createRuntime } from '@fugood/transformers.node' // or 'transformers.rn'
 
 const runtime = await createRuntime() // or { library: '/path/to/libonnxruntime.so' }
 const model = await runtime.open('/models/whisper-tiny.gtuf') // or the directory of a repo
@@ -35,7 +41,7 @@ await stream.finish()
 
 ## The runtime
 
-In Node.js and Electron the package uses the library of [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node) 1.31 or later when it is installed. Both can be used in one process, as the library is loaded only once.
+In Node.js and Electron the package uses the library of [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node) 1.31 or later when it is installed. Both can be used in one process, as the library is loaded only once. `onnxruntime-node` has none for macOS on x64, so there you give the path of one as `library`.
 
 An Android app gets ONNX Runtime from Maven. `transformersCpp.onnxruntime` in `gradle.properties` changes the package, or leaves it out with `none`. On iOS and tvOS it comes from the pod `onnxruntime-c` 1.31 or later. CocoaPods has only 1.30 so far, so the Podfile of the app has to name another source, such as `pod 'onnxruntime-c', :git => 'https://github.com/mybigday/bricks-onnxruntime-ios.git', :tag => 'v1.31.1'`.
 
@@ -43,11 +49,14 @@ An Android app gets ONNX Runtime from Maven. `transformersCpp.onnxruntime` in `g
 
 ```sh
 npm install && npm run build:node && npm run test:node
-npm run build:web # with Emscripten: bindings/web/dist, which the package needs for the Web
+npm run build:web # with Emscripten: bindings/web/dist
 bindings/react-native/ios/build.sh # on a Mac: TransformersCpp.xcframework, which the pod needs
+npm run pack # all packages, or: npm run pack -- --partial transformers.rn
 ```
 
-Android builds the library with the app.
+`packages/` has what is different in each package, and `pack.mjs` there puts it together with the files that they share. `--partial` leaves out what is not built, such as the libraries of other platforms. Android builds the library with the app.
+
+The workflow `npm.yml` builds the packages for all platforms. To release, set the version in `package.json` and push the tag `v<version>`, then download the artifact `npm` of the run and `npm publish` each file.
 
 ## Other languages
 

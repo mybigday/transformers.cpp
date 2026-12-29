@@ -1,0 +1,15 @@
+{
+  "name": "transformers.wasm",
+  "description": "Runs the models of transformers.js on the Web, with ONNX Runtime Web or LiteRT.js",
+  "keywords": ["transformers", "wasm", "webassembly", "webgpu", "webnn", "onnx", "onnxruntime", "litert", "machine-learning", "llm", "speech-recognition"],
+  "type": "module",
+  "main": "./transformers.mjs",
+  "types": "./transformers.d.mts",
+  "exports": {
+    ".": { "types": "./transformers.d.mts", "default": "./transformers.mjs" },
+    "./*": "./*"
+  },
+  "sideEffects": false,
+  "peerDependencies": { "@litertjs/core": ">=2.6.0", "onnxruntime-web": ">=1.31.0" },
+  "peerDependenciesMeta": { "@litertjs/core": { "optional": true }, "onnxruntime-web": { "optional": true } }
+}

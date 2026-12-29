@@ -1,0 +1,9 @@
+{
+  "name": "transformers.rn",
+  "description": "Runs the models of transformers.js natively in React Native, with ONNX Runtime or LiteRT",
+  "keywords": ["react-native", "ios", "android", "transformers", "onnx", "onnxruntime", "litert", "machine-learning", "llm", "speech-recognition"],
+  "main": "./bindings/react-native/index.js",
+  "react-native": "./bindings/react-native/index.js",
+  "types": "./bindings/common/index.d.ts",
+  "peerDependencies": { "react-native": "*" }
+}

@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { createRequire } from 'node:module'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import binding from '../../bindings/node/index.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
+const binding = createRequire(import.meta.url)(process.env.TFCPP_TEST_PACKAGE ?? '../../bindings/node') // or the directory of an installed package
 const IDS = [27, 29, 24, 13, 18, 19, 20, 12] // as natively
 const provider = process.env.TFCPP_TEST_PROVIDER ?? 'CPU'
 const options = { max_new_tokens: 8 }

@@ -584,7 +584,7 @@ export class Runtime {
  * The runtimes of the page: one of `ort` and `litert`, or both.
  * @typedef {object} RuntimeOptions
  * @property {object} [ort] The onnxruntime-web module of the page, or onnxruntime-node in Node.js, for .onnx files.
- * @property {object} [litert] The @litertjs/core module of the page, after its loadLiteRt(), for .tflite files. Its sessions take
+ * @property {object} [litert] The module of LiteRT.js of the page, after its loadLiteRt(), for .tflite files. Its sessions take
  *   and return tensors as { type, data, dims }.
  * @property {'jspi' | 'asyncify'} [build] Which build to load; by default the best one that works here.
  * @property {(file: string) => string} [locateFile] Where the .wasm file is.

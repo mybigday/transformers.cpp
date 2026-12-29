@@ -30,7 +30,7 @@ On the Web:
 
 ```js
 import * as ort from 'onnxruntime-web'
-import { createRuntime } from './transformers.mjs'
+import { createRuntime } from 'transformers.wasm'
 
 const runtime = await createRuntime({ ort })
 const model = await runtime.open('distilbert-sst2.gtuf')

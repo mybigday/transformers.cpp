@@ -2,7 +2,7 @@ name: CI
 on:
   push:
     branches: [main, "feat/**"]
-    paths-ignore: &no-code ["**.md", "docs/**", LICENSE, THIRD_PARTY_NOTICES.txt, ".github/ISSUE_TEMPLATE/**", .github/workflows/docs.yml] # see docs.yml
+    paths-ignore: &no-code ["**.md", "docs/**", LICENSE, THIRD_PARTY_NOTICES.txt, ".github/ISSUE_TEMPLATE/**", "packages/**", .github/workflows/docs.yml, .github/workflows/npm.yml] # see docs.yml and npm.yml
   pull_request:
     paths-ignore: *no-code
   workflow_dispatch:

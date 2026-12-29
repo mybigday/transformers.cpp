@@ -1,0 +1,107 @@
+# The npm packages, with the compiled files of all platforms. It publishes nothing: the packages are artifacts of the run.
+name: npm packages
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packages/**", "bindings/node/**", "bindings/web/CMakeLists.txt", "bindings/web/build.sh", "bindings/react-native/ios/build.sh", package.json, .github/workflows/npm.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The libraries of Linux run where those of onnxruntime-node do.
+          - { platform: linux-x64, os: ubuntu-latest, container: quay.io/pypa/manylinux_2_28_x86_64 }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm, container: quay.io/pypa/manylinux_2_28_aarch64 }
+          - { platform: darwin-x64, os: macos-15-intel }
+          - { platform: darwin-arm64, os: macos-latest }
+          - { platform: win32-x64, os: windows-latest, vcvars: vcvars64 }
+          - { platform: win32-arm64, os: windows-11-arm, vcvars: vcvarsarm64 }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    defaults: { run: { shell: bash } }
+    env: { CMAKE_BUILD_PARALLEL_LEVEL: 4, MACOSX_DEPLOYMENT_TARGET: "13.3" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install --no-package-lock
+      - if: runner.os != 'Windows'
+        run: npm run build:node
+      - if: runner.os == 'Windows' # see ci.yml
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\${{ matrix.vcvars }}.bat" || exit /b 1
+          node node_modules/cmake-js/bin/cmake-js build -d bindings/node --out bindings/node/build --generator "Ninja Multi-Config"
+      - run: |
+          node -e "if (process.platform + '-' + process.arch !== '${{ matrix.platform }}') throw new Error(process.platform + '-' + process.arch)"
+          dir=bindings/node/prebuilds/${{ matrix.platform }}
+          mkdir -p $dir && cp bindings/node/build/Release/transformers-node.node $dir/
+          if [ "$RUNNER_OS" = Linux ]; then strip $dir/*.node; elif [ "$RUNNER_OS" = macOS ]; then strip -x $dir/*.node; codesign --force --sign - $dir/*.node; fi
+          rm -rf bindings/node/build
+      - if: matrix.platform != 'darwin-x64'
+        run: npm run test:node
+      - if: matrix.platform == 'darwin-x64' # there is no ONNX Runtime for it, so this only loads the library
+        run: node -e "console.log(Object.keys(require('./bindings/node/prebuilds/darwin-x64/transformers-node.node')))"
+      - uses: actions/upload-artifact@v4
+        with: { name: "node-${{ matrix.platform }}", path: bindings/node/prebuilds, if-no-files-found: error }
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4 # of ci.yml
+        with: { path: ~/emsdk, key: emsdk-6.0.13 }
+      - run: |
+          test -d ~/emsdk || git clone --depth 1 --branch 6.0.13 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install 6.0.13 && ~/emsdk/emsdk activate 6.0.13
+          source ~/emsdk/emsdk_env.sh
+          npm run build:web
+      - uses: actions/upload-artifact@v4
+        with: { name: web, path: bindings/web/dist, if-no-files-found: error }
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: framework
+        uses: actions/cache@v4 # also of react-native.yml
+        with: { path: bindings/react-native/ios/TransformersCpp.xcframework, key: "xcframework-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'include/**', 'src/**', 'third_party/**', 'tools/serve/**', 'bindings/c/**', 'bindings/common/**', 'bindings/react-native/ios/build.sh') }}" }
+      - if: steps.framework.outputs.cache-hit != 'true'
+        run: bindings/react-native/ios/build.sh > build.log 2>&1 || { grep -E "error|Error" -A3 build.log | head -80; tail -40 build.log; exit 1; }
+      - run: tar cf xcframework.tar -C bindings/react-native/ios TransformersCpp.xcframework # keeps links
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: xcframework.tar, if-no-files-found: error }
+
+  pack:
+    needs: [node, web, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - uses: actions/download-artifact@v4
+        with: { pattern: node-*, path: bindings/node/prebuilds, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { name: web, path: bindings/web/dist }
+      - uses: actions/download-artifact@v4
+        with: { name: ios, path: . }
+      - run: |
+          tar xf xcframework.tar -C bindings/react-native/ios
+          npm install --no-package-lock
+          npm run pack
+      - run: packages/test.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: npm, path: dist/npm/*.tgz, if-no-files-found: error }

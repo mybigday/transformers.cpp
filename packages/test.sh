@@ -1,0 +1,32 @@
+#!/bin/sh
+# Installs the packages for Node.js and the Web, as `npm run pack` made them, into a new project, and uses them there.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+project=$(mktemp -d)
+trap 'rm -rf "$project"' EXIT
+cd "$project"
+echo '{ "private": true, "type": "module" }' > package.json
+npm install --no-audit --no-fund --ignore-scripts "$root"/dist/npm/fugood-transformers.node-*.tgz "$root"/dist/npm/transformers.wasm-*.tgz onnxruntime-node@1.31.1 onnxruntime-web@1.31.1
+cat > types.ts <<'END'
+import { createRuntime as native } from '@fugood/transformers.node'
+import { createRuntime as web } from 'transformers.wasm'
+import * as ort from 'onnxruntime-web'
+export const one = async () => (await (await native()).open('dir')).pipeline('text-generation', { dtype: 'q8' })
+export const two = async () => (await (await web({ ort })).open('a.gtuf')).pipeline('text-generation', { dtype: 'q8' })
+END
+"$root/node_modules/.bin/tsc" --ignoreConfig --noEmit --strict --target esnext --module nodenext --lib esnext,dom,dom.iterable types.ts
+cat > use.js <<'END'
+import { createRuntime } from '@fugood/transformers.node'
+import { createRuntime as web } from 'transformers.wasm'
+if (!(await createRuntime()).version || typeof web !== 'function') throw new Error('not usable')
+END
+node use.js
+TFCPP_TEST_PACKAGE="$project/node_modules/@fugood/transformers.node" node --test "$root/tests/node/test.mjs"
+cat > page.js <<'END'
+import * as ort from 'onnxruntime-web'
+import { createRuntime } from 'transformers.wasm'
+createRuntime({ ort })
+END
+echo '<script type="module" src="./page.js"></script>' > index.html
+npx --yes vite@7 build --logLevel warn
+ls dist/assets | grep 'tfcpp.jspi.*wasm' && ls dist/assets | grep 'tfcpp.asyncify.*wasm' # the bundler found them

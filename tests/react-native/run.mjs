@@ -30,5 +30,5 @@ createServer(async (request, response) => {
   if (request.url === '/result') end(body)
 }).listen(8099, () => {
   spawn(command, args, { stdio: 'inherit' }).on('error', (e) => end(String(e)))
-  setTimeout(() => end('no result in 3 minutes'), 180_000)
+  setTimeout(() => end('no result in 10 minutes'), 600_000) // a simulator on a busy computer takes some to start an app
 })

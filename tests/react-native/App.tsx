@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react'
 import { Text } from 'react-native'
 // @ts-ignore
-import { createRuntime } from '@fugood/transformers.cpp'
+import { createRuntime } from 'transformers.rn'
 
 const HOST = 'http://localhost:8099'
 const IDS = '27,29,24,13,18,19,20,12' // as natively
