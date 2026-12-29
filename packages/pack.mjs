@@ -7,14 +7,14 @@ import { dirname, join } from 'node:path'
 
 const root = join(import.meta.dirname, '..')
 const out = join(root, 'dist/npm')
-const shell = process.platform === 'win32' // npm and tsc are scripts there
+const shell = process.platform === 'win32' // npm is a script there
 const json = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'))
 const { version, license, author, repository } = json('package.json')
 
 // `sources` are only what git knows, so nothing else that lies around gets published. `built` are paths here, and where they go.
 const PACKAGES = {
   'transformers.node': {
-    sources: ['bindings/common/native.js', 'bindings/common/index.d.ts', 'bindings/node/index.js'],
+    sources: ['bindings/common/native.js', 'bindings/common/index.d.ts', 'bindings/common/tasks.d.ts', 'bindings/node/index.js'],
     built: Object.fromEntries(
       ['linux', 'darwin', 'win32'].flatMap((os) => [`${os}-x64`, `${os}-arm64`])
         .map((platform) => `bindings/node/prebuilds/${platform}/transformers-node.node`).map((path) => [path, path]),
@@ -26,13 +26,10 @@ const PACKAGES = {
     built: { 'bindings/react-native/ios/TransformersCpp.xcframework': 'bindings/react-native/ios/TransformersCpp.xcframework' },
   },
   'transformers.wasm': {
-    sources: [],
+    sources: ['bindings/web/transformers.d.mts', 'bindings/common/tasks.d.ts'],
     built: Object.fromEntries(
       ['transformers.mjs', ...['jspi', 'asyncify'].flatMap((async) => [`tfcpp.${async}.mjs`, `tfcpp.${async}.wasm`])].map((file) => [`bindings/web/dist/${file}`, file]),
     ),
-    // From the comments of transformers.mjs
-    finish: (dir) =>
-      execFileSync(join(root, 'node_modules/.bin/tsc'), ['--ignoreConfig', '--allowJs', '--declaration', '--emitDeclarationOnly', '--skipLibCheck', '--target', 'esnext', '--module', 'esnext', '--moduleResolution', 'bundler', '--lib', 'esnext,dom,dom.iterable', '--outDir', dir, join(root, 'bindings/web/transformers.mjs')], { stdio: 'inherit', shell }),
   },
 }
 
@@ -41,7 +38,7 @@ const partial = args.includes('--partial')
 const names = args.filter((a) => a !== '--partial')
 for (const name of names.length ? names : Object.keys(PACKAGES)) {
   if (!PACKAGES[name]) throw new Error(`no package '${name}': ${Object.keys(PACKAGES).join(', ')}`)
-  const { sources, built, finish } = PACKAGES[name]
+  const { sources, built } = PACKAGES[name]
   const dir = join(out, name)
   rmSync(dir, { recursive: true, force: true })
   const copy = (from, to = from) => {
@@ -54,7 +51,6 @@ for (const name of names.length ? names : Object.keys(PACKAGES)) {
   const missing = Object.keys(built).filter((path) => !existsSync(join(root, path)))
   if (missing.length && !partial) throw new Error(`${name} needs files that are not built:\n  ${missing.join('\n  ')}`)
   for (const [from, to] of Object.entries(built)) if (!missing.includes(from)) copy(from, to)
-  finish?.(dir)
 
   cpSync(join(root, 'packages', name), dir, { recursive: true })
   const { name: published, ...manifest } = json(`packages/${name}/package.json`)

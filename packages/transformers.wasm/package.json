@@ -4,9 +4,9 @@
   "keywords": ["transformers", "wasm", "webassembly", "webgpu", "webnn", "onnx", "onnxruntime", "litert", "machine-learning", "llm", "speech-recognition"],
   "type": "module",
   "main": "./transformers.mjs",
-  "types": "./transformers.d.mts",
+  "types": "./bindings/web/transformers.d.mts",
   "exports": {
-    ".": { "types": "./transformers.d.mts", "default": "./transformers.mjs" },
+    ".": { "types": "./bindings/web/transformers.d.mts", "default": "./transformers.mjs" },
     "./*": "./*"
   },
   "sideEffects": false,

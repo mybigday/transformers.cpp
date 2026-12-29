@@ -9,7 +9,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["packages/**", "bindings/node/**", "bindings/web/CMakeLists.txt", "bindings/web/build.sh", "bindings/react-native/ios/build.sh", package.json, .github/workflows/npm.yml]
+    paths: ["packages/**", "bindings/common/**", tests/types.ts, "bindings/web/transformers.*", "bindings/node/**", "bindings/web/CMakeLists.txt", "bindings/web/build.sh", "bindings/react-native/ios/build.sh", package.json, .github/workflows/npm.yml]
   workflow_dispatch:
 
 permissions:

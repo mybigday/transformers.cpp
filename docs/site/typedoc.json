@@ -1,7 +1,7 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "name": "transformers.cpp for the Web",
-  "entryPoints": ["../../bindings/web/transformers.mjs"],
+  "entryPoints": ["../../bindings/web/transformers.d.mts"],
   "tsconfig": "tsconfig.json",
   "readme": "none",
   "excludePrivate": true,

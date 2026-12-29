@@ -1,4 +1,4 @@
 {
-  "compilerOptions": { "allowJs": true, "checkJs": false, "strict": true, "target": "esnext", "module": "nodenext", "lib": ["esnext", "dom", "dom.iterable"], "types": [], "skipLibCheck": true, "noEmit": true },
-  "files": ["../../bindings/web/transformers.mjs"]
+  "compilerOptions": { "strict": true, "target": "esnext", "module": "nodenext", "lib": ["esnext", "dom", "dom.iterable"], "types": [], "skipLibCheck": true, "noEmit": true },
+  "files": ["../../bindings/web/transformers.d.mts"]
 }

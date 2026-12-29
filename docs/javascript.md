@@ -26,7 +26,16 @@ const { text } = await transcribe({ $file: '/recordings/one.wav' }, { language: 
 - `context_dir` is a directory for the graphs that a GTUF file has for an NPU, such as Qualcomm's. They are written there once, and the library never deletes them. Without it, loading such a model takes much more memory.
 - For `phonemize`, which is a function in C++, pass `phonemes: { '<text>': '<phonemes>' }` with an entry for each text that the model asks for.
 
-[index.d.ts](../bindings/common/index.d.ts) has all types.
+[index.d.ts](../bindings/common/index.d.ts) has all types, and [tasks.d.ts](../bindings/common/tasks.d.ts) the input, options and output of each task. A program can use them by name:
+
+```ts
+import type { Pipeline, Tasks, TextGenerationOptions } from '@fugood/transformers.node'
+
+let transcribe: Pipeline<'automatic-speech-recognition'>
+type Transcript = Tasks['automatic-speech-recognition']['output']
+```
+
+A task whose name is only known when the program runs needs `name as Task`.
 
 ## Audio that is still coming
 

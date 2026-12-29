@@ -49,7 +49,7 @@ Only the tests read `TFCPP_ORT_LIBRARY` and `TFCPP_LITERT_LIBRARY`. Those that n
 
 ## Documentation
 
-The API reference is made of the comments in the public headers and in `transformers.mjs`, so it is never written by hand:
+The API reference is made of the comments in the public headers and in `transformers.d.mts`, so it is never written by hand:
 
 ```sh
 cmake -S docs -B build-docs && cmake --build build-docs   # build-docs/html/index.html

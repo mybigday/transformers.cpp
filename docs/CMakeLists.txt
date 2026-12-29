@@ -1,4 +1,4 @@
-# The website with the guides and the API reference, which is made of the comments in include/ and in bindings/web/transformers.mjs:
+# The website with the guides and the API reference, which is made of the comments in include/ and in bindings/web/transformers.d.mts:
 #
 #   cmake -S docs -B build-docs && cmake --build build-docs      # then open build-docs/html/index.html
 #

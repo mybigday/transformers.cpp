@@ -1,6 +1,10 @@
-/** Bytes, or { data, width, height } for an image and { data, sampling_rate } for an audio. */
+// The types of the packages for Node.js and React Native
+import type { ChatInput, Message, PipelineOf, Task } from './tasks.js'
+
+export type * from './tasks.js'
+
+/** An image as JPEG or PNG, or an audio as WAV, MP3 or FLAC */
 export interface FileInput {
-  /** A path: JPEG or PNG, or WAV, MP3 or FLAC. Not on the Web. */
   $file: string
   /** Of an audio, when the model does not say what it wants */
   sampling_rate?: number
@@ -22,67 +26,57 @@ export interface PipelineOptions {
   parts?: Record<string, Model | string>
   /** Execution providers of the runtime, in order of preference */
   providers?: (string | Provider)[]
+  /** Passed to the runtime as it is */
   config?: Record<string, string>
   intra_op_threads?: number
+  /** 0 is a little more exact than the default, 4, for weights of 4 or 8 bits, but slower on ARM */
+  accuracy_level?: number
+  /** In tokens, for files of LiteRT that leave it open */
+  cache_length?: number
   /**
    * A directory for what a GTUF file has for an accelerator such as the Qualcomm NPU, which must be in files of its own. It is
-   * written there once and never deleted. Without it, loading such a model takes much more memory. Not on the Web.
+   * written there once and never deleted. Without it, loading such a model takes much more memory.
    */
   context_dir?: string
 }
 
+/** Options that all tasks have */
 export interface RunOptions {
-  /** Gets text as it is made; false ends it. */
-  on_text?: (text: string, input: number) => boolean | void
-  /** Ends the run early, whatever it does. Tasks that make text return what they have until then; others reject with the reason. Not on the Web. */
+  /** Ends the run early, whatever it does. Tasks that make text return what they have until then; others reject with the reason. */
   signal?: AbortSignal
-  /** Those of transformers, such as top_k and max_new_tokens */
-  [option: string]: unknown
 }
 
-export interface SpeechEvent {
-  type: 'start' | 'speech' | 'end'
-  probability: number
-  samples: Float32Array
-  segment: { start: number; end: number }
-}
-
-export interface SpeechStream {
-  push(samples: Float32Array): Promise<{ events: SpeechEvent[]; speaking: boolean; time: number; probability: number }>
-  finish(): Promise<{ events: SpeechEvent[]; speaking: boolean; time: number; probability: number }>
-  setOptions(options: object): Promise<void>
-  reset(): Promise<void>
-  release(): Promise<void>
-}
-
-export interface Pipeline {
-  /** An array of inputs gives an array of outputs. A chat is an array of messages, or { messages, tools, ... }. */
-  (input: any, options?: RunOptions): Promise<any>
-  /** Only for voice activity detection */
-  stream(sampling_rate: number, options?: object): Promise<SpeechStream>
-  release(): Promise<void>
-}
+/** Without the name of its task, it takes and returns anything. */
+export type Pipeline<T extends Task = any> = PipelineOf<T, FileInput, RunOptions>
 
 export interface Model {
+  path: string
   files: { name: string; size: number }[]
+  /** Reads a file as text */
   text(name: string): Promise<string>
+  /** Reads a file as JSON */
   json(name: string): Promise<any>
   /** The text that the model gets for a chat, by its template */
-  chatText(chat: object[] | object): Promise<string>
-  pipeline(task: string, options?: PipelineOptions): Promise<Pipeline>
+  chatText(chat: Message[] | ChatInput): Promise<string>
+  /** Makes a function that runs a task */
+  pipeline<T extends Task>(task: T, options?: PipelineOptions): Promise<Pipeline<T>>
+  /** Frees it, except for what pipelines still need */
   close(): Promise<void>
 }
 
 export interface Runtime {
-  version?: string
-  /** Loads a library with an execution provider, by the name that it uses, such as "QNNExecutionProvider". Not on the Web. */
-  registerProvider?(name: string, library: string): void
-  /** A GTUF file or a repo directory; on the Web also a URL, a Blob, or the files of a repo by name. */
-  open(source: any): Promise<Model>
+  version: string
+  /** Loads a library with an execution provider, by the name that it uses, such as "QNNExecutionProvider". */
+  registerProvider(name: string, library: string): void
+  /** A GTUF file, or the directory of a repo */
+  open(path: string): Promise<Model>
 }
 
-/**
- * Node.js and React Native: `runtime` is "ort" (the default) or "litert", and `library` the path of it. Without a path, Node.js takes
- * that of onnxruntime-node, and React Native that of the app. On the Web: `{ ort }` or `{ litert }`, the module of the page.
- */
-export function createRuntime(options?: { runtime?: 'ort' | 'litert'; library?: string; [option: string]: unknown }): Promise<Runtime>
+export interface RuntimeOptions {
+  /** ONNX Runtime by default */
+  runtime?: 'ort' | 'litert'
+  /** The path of the runtime. Without it, Node.js takes that of onnxruntime-node, and React Native that of the app. */
+  library?: string
+}
+
+export function createRuntime(options?: RuntimeOptions): Promise<Runtime>
