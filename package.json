@@ -5,12 +5,21 @@
   "description": "Makes the npm packages in packages/",
   "license": "Apache-2.0",
   "author": "Hans <hans.chen@bricks.tools>",
-  "repository": { "type": "git", "url": "git+https://github.com/mybigday/transformers.cpp.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mybigday/transformers.cpp.git"
+  },
   "scripts": {
     "build:web": "bindings/web/build.sh",
     "build:node": "cmake-js build -d bindings/node --out bindings/node/build",
     "test:node": "node --test tests/node/test.mjs",
-    "pack": "node packages/pack.mjs"
+    "pack": "node packages/pack.mjs",
+    "version": "node packages/version.mjs"
   },
-  "devDependencies": { "cmake-js": "^7.3.1", "node-addon-api": "^8.5.0", "onnxruntime-node": "1.31.1", "typescript": "~6.0.0" }
+  "devDependencies": {
+    "cmake-js": "^7.3.1",
+    "node-addon-api": "^8.5.0",
+    "onnxruntime-node": "1.31.1",
+    "typescript": "~6.0.0"
+  }
 }

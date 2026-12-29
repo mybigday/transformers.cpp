@@ -56,7 +56,7 @@ npm run pack # all packages, or: npm run pack -- --partial transformers.rn
 
 `packages/` has what is different in each package, and `pack.mjs` there puts it together with the files that they share. `--partial` leaves out what is not built, such as the libraries of other platforms. Android builds the library with the app.
 
-The workflow `npm.yml` builds the packages for all platforms. To release, set the version in `package.json` and push the tag `v<version>`, then download the artifact `npm` of the run and `npm publish` each file.
+The workflow `npm.yml` builds the packages for all platforms.
 
 ## Other languages
 

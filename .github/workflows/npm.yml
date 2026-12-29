@@ -1,4 +1,9 @@
-# The npm packages, with the compiled files of all platforms. It publishes nothing: the packages are artifacts of the run.
+# The npm packages, with the compiled files of all platforms. They are an artifact of the run, and for a tag they are published:
+#
+#   npm version 0.1.0 -m "Version %s" && git push --atomic origin main v0.1.0
+#
+# npm trusts this file by its name, so do not rename it. A new package has to be published once by hand, and then needs
+#   npm trust github <package> --repo mybigday/transformers.cpp --file npm.yml --env npm --allow-publish
 name: npm packages
 on:
   push:
@@ -12,7 +17,7 @@ permissions:
 
 concurrency:
   group: npm-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   node:
@@ -105,3 +110,31 @@ jobs:
       - run: packages/test.sh
       - uses: actions/upload-artifact@v4
         with: { name: npm, path: dist/npm/*.tgz, if-no-files-found: error }
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: pack
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write # is what npm trusts, instead of a token or a one-time code
+      contents: read
+      actions: read
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: npm, path: npm }
+      # The tests in ci.yml run for the same commit on main, and are done long before the packages.
+      - run: |
+          run=$(gh run list --workflow ci.yml --branch main --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+          test -n "$run" || { echo "::error::ci.yml did not run for this commit on main"; exit 1; }
+          gh run watch "$run" --interval 30 --exit-status > /dev/null || { echo "::error::ci.yml failed"; exit 1; }
+      - run: |
+          for file in npm/*.tgz; do
+            id=$(tar xzOf "$file" package/package.json | jq -r '.name + "@" + .version')
+            if npm view "$id" version 2> /dev/null | grep -q .; then echo "$id is there already"; continue; fi
+            case $GITHUB_REF_NAME in *-*) tag=next ;; *) tag=latest ;; esac
+            npm publish "./$file" --access public --tag $tag
+          done
