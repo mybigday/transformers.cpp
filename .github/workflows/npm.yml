@@ -74,7 +74,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bindings/react-native/ios/build.sh > build.log 2>&1 || { grep -E "error|Error" -A3 build.log | head -80; tail -40 build.log; exit 1; }
+      - id: framework
+        uses: actions/cache@v4 # also of react-native.yml
+        with: { path: bindings/react-native/ios/TransformersCpp.xcframework, key: "xcframework-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'include/**', 'src/**', 'third_party/**', 'tools/serve/**', 'bindings/c/**', 'bindings/common/**', 'bindings/react-native/ios/build.sh') }}" }
+      - if: steps.framework.outputs.cache-hit != 'true'
+        run: bindings/react-native/ios/build.sh > build.log 2>&1 || { grep -E "error|Error" -A3 build.log | head -80; tail -40 build.log; exit 1; }
       - run: tar cf xcframework.tar -C bindings/react-native/ios TransformersCpp.xcframework # keeps links
       - uses: actions/upload-artifact@v4
         with: { name: ios, path: xcframework.tar, if-no-files-found: error }

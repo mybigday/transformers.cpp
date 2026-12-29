@@ -39,7 +39,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: bindings/react-native/ios/build.sh > build.log 2>&1 || { grep -E "error|Error" -A3 build.log | head -80; tail -40 build.log; exit 1; }
+      - id: framework
+        uses: actions/cache@v4 # also of npm.yml
+        with: { path: bindings/react-native/ios/TransformersCpp.xcframework, key: "xcframework-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'include/**', 'src/**', 'third_party/**', 'tools/serve/**', 'bindings/c/**', 'bindings/common/**', 'bindings/react-native/ios/build.sh') }}" }
+      - if: steps.framework.outputs.cache-hit != 'true'
+        run: bindings/react-native/ios/build.sh > build.log 2>&1 || { grep -E "error|Error" -A3 build.log | head -80; tail -40 build.log; exit 1; }
       - *app
       - run: |
           cd "$RUNNER_TEMP/TfcppTest/ios"
