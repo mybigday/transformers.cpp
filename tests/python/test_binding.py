@@ -226,3 +226,28 @@ def test_pillow_images():
 def test_all_names_are_there():
     for name in transformers_cpp.__all__:
         assert getattr(transformers_cpp, name).__doc__
+
+
+def test_voices_and_speakers(runtime, generate, tmp_path):
+    for name in ("onnx", "voices"):
+        (tmp_path / name).mkdir()
+    shutil.copy(FIXTURES / "speech/style.onnx", tmp_path / "onnx/model.onnx")
+    files = {
+        "config.json": {"model_type": "style_text_to_speech_2"},
+        "tokenizer.json": {"added_tokens": [], "pre_tokenizer": {"type": "WhitespaceSplit"}, "model": {"type": "WordLevel", "unk_token": "a", "vocab": {"a": 0}}},
+        "tokenizer_config.json": {},
+    }
+    for name, value in files.items():
+        (tmp_path / name).write_text(json.dumps(value), encoding="utf-8")
+    np.full(256, 0.25, np.float32).tofile(tmp_path / "voices/amy.bin")
+    recording = {"data": np.zeros(3, np.float32), "sampling_rate": 24000}
+    with pipeline("text-to-audio", tmp_path, runtime=runtime, providers=["CPU"]) as speak:
+        assert speak("a", voice="amy", speed=2)["data"].tolist() == [0.25, 0.25, 2]
+        with pytest.raises(Error, match="only: amy"):
+            speak("a", voice="dan")
+        with pytest.raises(Error, match="cannot load the speaker"):
+            speak("a", speaker=b"abc")
+        with pytest.raises(Error, match="does not speak like a recording"):
+            speak.create_speaker(recording)
+    with pytest.raises(TypeError, match="only text-to-audio"):
+        generate.create_speaker(recording)

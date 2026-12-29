@@ -52,6 +52,35 @@ o.speaker_embeddings = voice; // the numbers of a voice file that comes with the
 Audio audio = speak->run("Hello there.", o);
 ```
 
+### Voices
+
+A model that comes with voices has them as files in `voices/`, which a GTUF file keeps. `Voices` finds them by name:
+
+```cpp
+#include <transformers/voices.h>
+
+const Voices voices(*open_model("Kokoro-82M-v1.0-ONNX"));
+voices.choose("af_heart", o); // voices.names() has all
+```
+
+Chatterbox speaks like a recording: a few seconds with 24000 samples per second as `speaker_audio`. It has to listen to that first. For a voice that is used again, do this once:
+
+```cpp
+auto amy = speak->create_speaker(recording); // keep as many of these as you like
+amy->save("amy.speaker");                    // Speaker::load("amy.speaker") in a later run of the program
+o.prepared_speaker = amy;
+```
+
+A prepared speaker is for the model that made it, in every dtype; another model refuses it. In a directory of voices, `amy.speaker` is the voice `amy`.
+
+| | The voice is |
+|---|---|
+| Kokoro and StyleTTS 2, Supertonic, SpeechT5 | numbers: `speaker_embeddings`, or by name |
+| Chatterbox, also Turbo and Multilingual | a recording, `speaker_audio`, or what was made of one, `prepared_speaker` |
+| OuteTTS | `speaker`, a file of the outetts library, which also makes them |
+
+### Models
+
 VITS and MMS, Kokoro and StyleTTS 2, Supertonic, SpeechT5, OuteTTS, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
 
 ```cpp

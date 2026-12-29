@@ -106,7 +106,9 @@ function makePipeline(native, handle) {
       signal?.removeEventListener?.('abort', stop)
     }
   }
-  return Object.assign((input, options = {}) => next(() => run(input, options)), {
+  const call = (input, options = {}) => next(() => run(input, options))
+  return Object.assign(call, {
+    createSpeaker: (recording, { path, signal } = {}) => call(recording, { create_speaker: true, path, signal }),
     stream: async (sampling_rate, options = {}) => makeStream(native, native.openStream(handle, sampling_rate, JSON.stringify(options))),
     release: () => next(() => native.releasePipeline(handle)),
   })

@@ -1,30 +1,18 @@
 #pragma once
 
 #include "transformers/phonemizer.h"
-#include "transformers/source.h"
 #include "transformers/tasks.h"
+#include "transformers/voices.h"
 
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace transformers::serve {
 
-// The voices that a speech model can have: files in "voices/" of its repo and in a directory of the user. A .bin file has the
-// numbers of one, .wav, .mp3 or .flac is a recording to speak like, and .json is a speaker of OuteTTS. "default" is
-// default_voice.wav of the repo.
-class Voices {
-public:
-    Voices() = default;
-    Voices(const ModelSource & model, const ModelSource * own);
-
-    // Sets the voice in the options. Models without voices take any name, as clients have to send one.
-    void choose(const std::string & name, TextToAudio::Options & options) const;
-
-private:
-    std::map<std::string, std::pair<std::string, BlobPtr>> files_; // name -> extension, file
-};
+// Sets the voice of a request in the options. "default" is what clients get that do not name one. Models without voices take any name, as
+// clients have to send one. `sampling_rate` is that of recordings for the pipeline.
+void choose_voice(const Voices & voices, const std::string & name, TextToAudio::Options & options, int sampling_rate = 0);
 
 // Which phonemizer reads a text: that of the language, or of the voice, whose first letter is the language for Kokoro, or the first one.
 const Phonemizer * phonemizer_for(const std::vector<std::pair<std::string, Phonemizer>> & by_language, const std::string & language, const std::string & voice);

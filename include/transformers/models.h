@@ -295,6 +295,11 @@ public:
     virtual ValueMap encode(const Tokenizer & tokenizer, const std::string & text, const TextToAudio::Options & options) const;
 
     virtual Audio generate(const ValueMap & inputs, const TextToAudio::Options & options) = 0; ///< for one text
+
+    /// For models that speak like a recording: the rate that it must have, and what they make of it. generate() gets that back as the
+    /// values of Options::prepared_speaker, which are of this model.
+    virtual int      speaker_sampling_rate() const { return 0; }
+    virtual ValueMap encode_speaker(const Audio & recording);
 };
 
 /// Speech models that say what they hear at each moment: CTC and transducers.

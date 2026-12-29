@@ -3,6 +3,7 @@
 #include "transformers/backend.h"
 #include "transformers/generation.h"
 #include "transformers/source.h"
+#include "utils/safetensors.h"
 
 #include <cstdint>
 #include <functional>
@@ -31,12 +32,7 @@ struct DecoderCache::Saved {
     // Throws when there is no such tensor, or when it is another one than the graph takes. Its memory is that of the file.
     Tensor tensor(const std::string & name, DType dtype, const Shape & shape) const;
 
-    struct Place {
-        std::string dtype;
-        Shape       shape;
-        uint64_t    offset, size;
-    };
-    std::map<std::string, Place> places;
+    std::map<std::string, safetensors::Place> places;
 };
 
 // `checkpoints` and `ids` as in Saved.

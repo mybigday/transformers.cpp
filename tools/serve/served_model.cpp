@@ -272,7 +272,7 @@ void ServedModel::speak(const std::string & text, const std::string & voice, con
     const Queue::Turn turn(queue_, cancelled);
     if (!speaker_) speaker_ = make<TextToAudio>();
     if (!voices_) voices_.emplace(*source_, settings_.voices.get());
-    voices_->choose(voice, options);
+    choose_voice(*voices_, voice, options, speaker_->speaker_sampling_rate());
     if (const auto * phonemizer = phonemizer_for(settings_.phonemizers, language, voice)) options.phonemize = *phonemizer;
     const StopWhen stop(cancelled);
     options.stop = stop.token();

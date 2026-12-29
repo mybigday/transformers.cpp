@@ -87,9 +87,11 @@ public:
 
     Image image_file(const Ordered & file) override { return serve::decode_image(contents(file)); }
     Audio audio_file(const Ordered & file, int sampling_rate) override { return serve::decode_audio(contents(file), sampling_rate); }
+    Audio decode_audio(std::string_view file, int sampling_rate) override { return serve::decode_audio(file, sampling_rate); }
+    BlobPtr file(const Ordered & file) override { return open_file(std::filesystem::u8path(file.at("$file").get<std::string>())); }
 
 private:
-    static std::string contents(const Ordered & file) { return open_file(std::filesystem::u8path(file.at("$file").get<std::string>()))->text(); }
+    std::string contents(const Ordered & from) { return file(from)->text(); }
 
     tfcpp_result &      result_;
     const tfcpp_bytes * data_;

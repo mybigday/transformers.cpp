@@ -6,6 +6,7 @@
 #include "transformers/models.h"
 #include "transformers/pipeline.h"
 #include "transformers/registry.h"
+#include "transformers/voices.h"
 
 #include <algorithm>
 #include <cmath>
@@ -340,6 +341,87 @@ void test_codec() { // OuteTTS: the codec is another model or a graph of this on
     CHECK(speak(options) == Wave({ 42, 41 }));
 }
 
+void test_speakers() { // Chatterbox, whose graphs here sing the recording, and then as many ones as the decoder writes
+    Repo repo;
+    repo.file("config.json", { { "model_type", "chatterbox" }, { "text_config", { { "model_type", "llama" }, { "num_key_value_heads", 1 }, { "hidden_size", 1 }, { "num_attention_heads", 1 } } } });
+    repo.file("tokenizer.json", words({ "a", "b", "▁" }, "▁"));
+    repo.file("tokenizer_config.json", json::object());
+    int heard = 0;
+    repo.graph("speech_encoder", { { info("audio_values", DType::f32, { -1, -1 }) }, { info("audio_features", DType::f32, { -1, -1, 1 }), info("audio_tokens", DType::i64, { -1, -1 }), info("speaker_embeddings", DType::f32, { -1, 1 }) }, [&](const ValueMap & in) {
+        const float first = in.at("audio_values")->to_cpu().as<float>()[0];
+        ++heard;
+        return ValueMap{ { "audio_features", floats({ 1, 2, 1 }, { first, first }) }, { "audio_tokens", make_value(Tensor::from(DType::i64, { 1, 1 }, Ids{ 7 })) }, { "speaker_embeddings", floats({ 1, 1 }, { first }) } };
+    } });
+    repo.graph("embed_tokens", { { info("input_ids", DType::i64, { -1, -1 }), info("position_ids", DType::i64, { -1, -1 }), info("exaggeration", DType::f32, { 1 }) }, { info("inputs_embeds", DType::f32, { -1, -1, 1 }) }, [](const ValueMap & in) {
+        const auto ids = in.at("input_ids")->shape();
+        return ValueMap{ { "inputs_embeds", make_value(Tensor(DType::f32, { ids[0], ids[1], 1 })) } };
+    } });
+    repo.graph("language_model", { { info("inputs_embeds", DType::f32, { -1, -1, 1 }), info("past_key_values.0.key", DType::f32, { -1, 1, -1, 1 }) }, { info("logits", DType::f32, { -1, -1, 6563 }), info("present.0.key", DType::f32, { -1, 1, -1, 1 }) }, [](const ValueMap & in) {
+        const int64_t length = in.at("inputs_embeds")->shape()[1], all = in.at("past_key_values.0.key")->shape()[2] + length;
+        Tensor        logits(DType::f32, { 1, length, 6563 });
+        for (int64_t i = 0; i < length; ++i) logits.as<float>()[i * 6563 + 6562] = 100; // ends at once
+        return ValueMap{ { "logits", make_value(logits) }, { "present.0.key", make_value(Tensor(DType::f32, { 1, 1, all, 1 })) } };
+    } });
+    repo.graph("conditional_decoder", { { info("speech_tokens", DType::i64, { -1, -1 }), info("speaker_embeddings", DType::f32, { -1, 1 }) }, { info("waveform", DType::f32, { -1, -1 }) }, [](const ValueMap & in) {
+        return ValueMap{ { "waveform", floats({ 1, 2 }, { static_cast<float>(in.at("speech_tokens")->to_cpu().as<int64_t>()[0]), in.at("speaker_embeddings")->to_cpu().as<float>()[0] }) } };
+    } });
+    using Wave = std::vector<float>;
+    const auto speak = pipeline<TextToAudio>(repo.tmp.path, repo.backend);
+    CHECK(speak->speaker_sampling_rate() == 24000);
+    CHECK_ERROR(speak->create_speaker({ { 1 }, 16000 }), "24000 samples per second, not 16000");
+    CHECK_ERROR(speak->create_speaker({ {}, 24000 }), "the recording is empty");
+    const auto one = speak->create_speaker({ { 0.25f }, 24000 }), two = speak->create_speaker({ { 0.5f }, 24000 });
+    CHECK(heard == 2);
+    TextToAudio::Options options;
+    CHECK_ERROR(speak->run("a", options), "set speaker_audio or prepared_speaker");
+    for (int i = 0; i < 2; ++i) {
+        options.prepared_speaker = one;
+        CHECK(speak->run("a", options).samples == Wave({ 7, 0.25f }));
+        options.prepared_speaker = two;
+        CHECK(speak->run("a", options).samples == Wave({ 7, 0.5f }));
+    }
+    CHECK(heard == 2);
+
+    // As a file, by its name and in another pipeline
+    std::filesystem::create_directory(repo.tmp.path / "voices");
+    one->save(repo.tmp.path / "voices/amy.speaker");
+    write(repo.tmp.path / "voices/amy.wav", "x");
+    write(repo.tmp.path / "voices/bob.wav", "x");
+    const float numbers[] = { 1, 2 };
+    write(repo.tmp.path / "voices/c.bin", std::string(reinterpret_cast<const char *>(numbers), sizeof numbers));
+    const Voices voices(*open_model(repo.tmp.path));
+    CHECK(voices.names() == std::vector<std::string>({ "amy", "bob", "c" }));
+    voices.choose("amy", options);
+    CHECK(options.prepared_speaker->values().size() == 3 && !options.speaker_audio);
+    CHECK(pipeline<TextToAudio>(repo.tmp.path, repo.backend)->run("a", options).samples == Wave({ 7, 0.25f }) && heard == 2);
+    CHECK_ERROR(voices.choose("bob", options), "does not speak like one");
+    CHECK_ERROR(voices.choose("bob", options, 24000), "cannot be read here");
+    voices.choose("bob", options, 24000, [](std::string_view file, int rate) { return Audio{ { file == "x" ? 0.75f : 0 }, rate }; });
+    CHECK(!options.prepared_speaker && speak->run("a", options).samples == Wave({ 7, 0.75f }) && heard == 3);
+    voices.choose("c", options);
+    CHECK(options.speaker_embeddings == Wave({ 1, 2 }) && !options.speaker_audio);
+    CHECK_ERROR(voices.choose("dan", options), "there is no voice 'dan', only: amy, bob, c");
+
+    // What is not one, or not for this model
+    const std::string bytes = one->bytes();
+    const auto        load  = [](const std::string & file) { return Speaker::load(memory_blob(file.data(), file.size())); };
+    CHECK(load(bytes)->values().at("speaker_embeddings").as<float>()[0] == 0.25f);
+    const std::string shifted = "x" + bytes; // not aligned
+    CHECK(Speaker::load(memory_blob(shifted.data() + 1, bytes.size()))->bytes() == bytes);
+    CHECK_ERROR(load(bytes.substr(0, bytes.size() - 1)), "cannot load the speaker: the file is not complete");
+    CHECK_ERROR(load("RIFF"), "too short");
+    CHECK_ERROR(load(std::string(100, 'x')), "not a safetensors file");
+    std::string wrong = bytes;
+    wrong.replace(wrong.find("\"F32\""), 5, "\"F64\"");
+    CHECK_ERROR(load(wrong), "has a wrong size");
+    options                  = {};
+    options.prepared_speaker = std::make_shared<Speaker>(one->model(), std::map<std::string, Tensor>{});
+    CHECK_ERROR(speak->run("a", options), "the speaker has no 'audio_features'");
+    repo.file("tokenizer.json", words({ "a", "b", "c", "▁" }, "▁"));
+    options.prepared_speaker = one;
+    CHECK_ERROR(pipeline<TextToAudio>(repo.tmp.path, repo.backend)->run("a", options), "made by another model");
+}
+
 void test_chinese_with_english() { // Bert-VITS2
     Repo repo;
     repo.file("config.json", { { "model_type", "bert_vits2" } });
@@ -435,6 +517,7 @@ int main() {
         test_word_times();
         test_text_to_audio();
         test_codec();
+    test_speakers();
         test_chinese_with_english();
         test_decision();
     } catch (const std::exception & e) {

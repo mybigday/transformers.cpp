@@ -46,8 +46,13 @@ export interface RunOptions {
   signal?: AbortSignal
 }
 
+export interface SpeakerOptions extends RunOptions {
+  /** Also writes the speaker into this file. `{ $file: path }` is then the option `speaker` for it. */
+  path?: string
+}
+
 /** Without the name of its task, it takes and returns anything. */
-export type Pipeline<T extends Task = any> = PipelineOf<T, FileInput, RunOptions>
+export type Pipeline<T extends Task = any> = PipelineOf<T, FileInput, RunOptions, SpeakerOptions>
 
 export interface Model {
   path: string

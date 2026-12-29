@@ -48,6 +48,19 @@ await stream.finish()
 
 `type` of an event is `start`, `speech` or `end`, and `samples` is the audio of it. This works on the Web as well.
 
+## Voices
+
+```js
+const speak = await model.pipeline('text-to-audio')
+await speak('Hello there.', { voice: 'af_heart' }) // a file in voices/ of the model, also in a GTUF file
+
+// Chatterbox speaks like a recording. Listening to it takes a while, so do that once for a voice that is used again.
+const speaker = await speak.createSpeaker({ $file: 'amy.wav' }) // or { data, sampling_rate: 24000 }
+await speak('Hello there.', { speaker })
+```
+
+`speaker` is a `Uint8Array` with the contents of a file, so it can be stored anywhere and used later, by the same model in any dtype. Nothing has to be released. In Node.js and React Native, `createSpeaker(recording, { path })` writes the file as well, and `{ speaker: { $file: path } }` reads it. On the Web, voices that are recordings, such as `default` of Chatterbox, cannot be chosen by name: decode them, and use `createSpeaker()` or `speaker_audio`.
+
 ## The runtime
 
 In Node.js and Electron the package uses the library of [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node) 1.31 or later when it is installed. Both can be used in one process, as the library is loaded only once. `onnxruntime-node` has none for macOS on x64, so there you give the path of one as `library`.
