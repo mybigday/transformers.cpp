@@ -95,7 +95,13 @@ o.phonemize = chinese_and_words(pinyin(dictionary), phonemis("en-us", data)); //
 
 The multilingual models read the language from the text: `<ja>こんにちは。</ja>` for Supertonic 2 and 3, `[zh]你好。` for Chatterbox Multilingual, which reads Chinese much better in simplified characters. The repo of the latter needs a `config.json`, as [BricksDisplay/chatterbox-multilingual-ONNX](https://huggingface.co/BricksDisplay/chatterbox-multilingual-ONNX) has it.
 
-The ONNX files of Pocket TTS that are on the Hub have other layouts. [export_pocket_tts.py](../tools/export_pocket_tts.py) makes them of a model in the format of transformers.
+Pocket TTS is not among the models that [Optimum](https://github.com/huggingface/optimum-onnx) knows, but its `onnx_export_from_model` exports it with `custom_onnx_configs` and `fn_get_submodels`. These graphs are needed, in `onnx/`:
+
+| Graph | Inputs | Outputs |
+|---|---|---|
+| `model` | `input_ids`, `audio_prompt_latents`, `attention_mask`, `position_ids`, `noise`, `past_key_values.audio_latents`, `past_key_values.N.key` and `.value` | `audio_latents`, `eos_logits`, `present.*` |
+| `mimi_decoder` | `audio_latents`, `num_frames` | `audio_values`, `audio_lengths` |
+| `mimi_encoder`, for voices of recordings | `input_values` | `audio_prompt_latents` |
 
 OuteTTS and Orpheus need a codec, which makes sound of what the model writes: WavTokenizer for OuteTTS 0.2 and 0.3, DAC for 1.0, and [SNAC](https://huggingface.co/onnx-community/snac_24khz-ONNX) for Orpheus. Give it as `LoadOptions::parts["codec"]`, or copy its `onnx/model.onnx` (`decoder_model.onnx` of SNAC) to `onnx/codec_decode.onnx`, and `model_int8.onnx` to `codec_decode_int8.onnx`, in the directory of the model. Then one GTUF file has both. `graph_dtypes["codec_decode"]` chooses its dtype; without that it is `dtype`, or what there is when the codec does not have this one.
 
