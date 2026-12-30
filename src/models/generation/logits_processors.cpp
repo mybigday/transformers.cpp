@@ -19,6 +19,7 @@ struct Logits {
     float * data;
     size_t  count;
 
+    // NOLINTNEXTLINE(clang-analyzer-core.NullPointerArithm): without data, count is 0
     float * find(int64_t id) const { return id >= 0 && static_cast<uint64_t>(id) < count ? data + id : nullptr; }
     void    set(const Ids & ids, float value) const {
         for (const int64_t id : ids) {

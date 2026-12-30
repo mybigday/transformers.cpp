@@ -258,13 +258,15 @@ size_t Decoder::same_context(const DecoderCache::State & state, const ValueMap &
         const auto it = values.find("inputs_embeds");
         return it == values.end() ? size_t(0) : static_cast<size_t>(it->second->shape().at(1));
     };
-    if (!tokens(had) != !tokens(context)) return 0;
+    const size_t before = tokens(had), now = tokens(context);
+    if (!before != !now) return 0;
     for (const auto & name : in.embeds) {
         const auto a = had.find(name), b = context.find(name);
         if (a == had.end() || b == context.end()) continue;
         const Tensor x = a->second->to_cpu(), y = b->second->to_cpu();
-        const size_t n = std::min(tokens(had), tokens(context)), row = x.bytes() / tokens(had);
-        if (x.dtype() != y.dtype() || row != y.bytes() / tokens(context)) return 0;
+        if (before == 0 || now == 0) return 0;
+        const size_t n = std::min(before, now), row = x.bytes() / before;
+        if (x.dtype() != y.dtype() || row != y.bytes() / now) return 0;
         size_t good = 0;
         while (good < n && std::memcmp(static_cast<const uint8_t *>(x.data()) + good * row, static_cast<const uint8_t *>(y.data()) + good * row, row) == 0) ++good;
         if (good < n) length = std::min(length, good);

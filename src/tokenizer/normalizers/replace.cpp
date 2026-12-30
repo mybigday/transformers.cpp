@@ -31,6 +31,7 @@ Normalizer make_replace(const json & config) {
 }
 
 Decoder make_decoder(const json & config) {
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks): the std::function has it
     return [step = make_replace(config)](Tokens tokens) {
         for (auto & t : tokens) {
             AlignedText text;
