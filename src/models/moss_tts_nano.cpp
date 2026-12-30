@@ -99,6 +99,13 @@ private:
 // one, the code predictor, which first says whether there is a frame at all, and then chooses its codes, one of each codebook.
 // The graphs have one vocabulary: that of the text, and then the codes of each codebook. The sum of what all tokens of a step stand
 // for is what the decoder reads.
+//
+// The graphs, which Optimum exports with custom_onnx_configs. With its cache, the codec takes the sound in parts:
+//   embed_tokens          input_ids [batch, steps, tokens] -> inputs_embeds, the sum of the tokens of each step
+//   decoder_model_merged  inputs_embeds, attention_mask, position_ids, past_key_values.* -> hidden_states of the last step, present.*
+//   code_predictor        the same -> logits: to go on, to end, and then the codes of each codebook; present.*
+//   codec_encode          input_values [batch, 2, samples], past_key_values.* -> audio_codes, present.*          for voices
+//   codec_decode          audio_codes [batch, frames, 16], past_key_values.* -> audio_values [batch, 2, samples], present.*
 class MossTTSNano final : public TextToAudioModel {
 public:
     explicit MossTTSNano(ModelContext & context)

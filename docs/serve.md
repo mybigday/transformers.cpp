@@ -49,7 +49,7 @@ Only tools of type `function` work, so there is no web or file search. `backgrou
 
 ## Voices
 
-`voice` is the name of a file in `voices/` of the repo, such as `af_heart` for Kokoro, or in the directory of `--voices`: numbers (`.bin`), a recording to speak like (`.wav`, for Chatterbox and Pocket TTS), what was [made of one](speech.md#voices) (`.speaker`, or `.safetensors` as transformers has them for Pocket TTS), or a speaker file of OuteTTS (`.json`). `default` is `default_voice.wav` of the repo. Models with one voice take any name.
+`voice` is the name of a file in `voices/` of the repo, such as `af_heart` for Kokoro, or in the directory of `--voices`: numbers (`.bin`), a recording to speak like (`.wav`), what was [made of one](speech.md#voices) (`.speaker`, or `.safetensors` as transformers has them for Pocket TTS), or a speaker file of OuteTTS (`.json`). `default` is `default_voice.wav` of the repo. Models with one voice take any name.
 
 Some models read phonemes or pinyin and not letters. Name the data for that after the model:
 
@@ -59,7 +59,7 @@ tfcpp serve Bert-VITS2 --pinyin cpp-pinyin/data/dialects/mandarin --phonemis en-
 tfcpp serve OuteTTS-0.2-500M --part codec=WavTokenizer-large-speech-75token_decode
 ```
 
-`--part` is not needed when OuteTTS [has its codec](speech.md#text-to-speech-and-music) in its own directory or file.
+`--part` is not needed when OuteTTS [has its codec](speech.md#codecs) in its own directory or file.
 
 With several languages, the first letter of a Kokoro voice chooses one, or `language` in the request does. The data of Phonemis is in Git LFS, so clone its repo; an archive from GitHub does not have it. Bert-VITS2 needs pinyin, and `--phonemis` only for English words in Chinese. A long text is spoken in parts of a few sentences.
 

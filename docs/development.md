@@ -59,5 +59,6 @@ This needs Doxygen 1.12 or later, and Node.js. The workflow `docs.yml` builds it
 
 - `///` before a declaration, or `///<` after a member, is documentation. Its first sentence is the summary in lists. `//` is for those who read the code.
 - Code goes between fences, and names with `<` or `@` in them between backticks.
+- A guide says how to use a task, not what is special about each model. A new model is at most a name in a table there; what its graphs must look like is a comment in its file in `src/models`, and how to use a repo is in the model card.
 - The guides are the files in `docs`. A new one also needs a line in `docs/site/menu.xml`, for the menu.
 - The tables of [benchmarks](benchmarks.md) are the output of `tests/manual/benchmark.py`. Measure all of a table again rather than one row, and put what an option does into [Performance](performance.md).

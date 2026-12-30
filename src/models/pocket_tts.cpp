@@ -20,6 +20,12 @@ using Ids = std::vector<int64_t>;
 // made of noise in one step. Mimi makes the waveform of all frames.
 // Phonon's voices are latents that come with the model. Pocket TTS makes latents of a recording; the voices that come with it are what
 // the decoder has in its cache after it read them.
+//
+// The graphs of Pocket TTS, which Optimum exports with custom_onnx_configs:
+//   model         input_ids, audio_prompt_latents, attention_mask, position_ids, noise, past_key_values.audio_latents, past_key_values.N.*
+//                 -> audio_latents, eos_logits, present.*
+//   mimi_decoder  audio_latents, num_frames -> audio_values, audio_lengths
+//   mimi_encoder  input_values -> audio_prompt_latents                          for voices of recordings
 class PocketTTS final : public TextToAudioModel {
 public:
     explicit PocketTTS(ModelContext & context) : graphs_(open(context)), tokenizer_(context.tokenizer()) {
