@@ -154,6 +154,9 @@ void test_options() {
     mine.top_p          = 0.5;
     const auto both     = mine.with_defaults(o);
     CHECK(both.max_new_tokens == size_t(5) && !both.max_length && both.top_p == 0.5 && both.eos_token_id);
+    CHECK(!o.seed);
+    CHECK(GenerationOptions::from_json(json::parse(R"({"seed": 7})")).seed == uint64_t(7));
+    CHECK_ERROR(GenerationOptions::from_json(json::parse(R"({"seed": 1.5})")), "seed");
     CHECK_ERROR(GenerationOptions::from_json(json::parse(R"({"top_p": "x"})")), "top_p");
     mine.temperature = 0;
     CHECK_ERROR(generation::make_warpers(mine), "do_sample");

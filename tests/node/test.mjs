@@ -51,6 +51,14 @@ test('one input, a batch, and calls at the same time', async () => {
   for (const r of many) assert.deepEqual(r.ids, IDS)
 })
 
+test('a seed', async () => {
+  const ids = async (seed) => (await generate(Array(4).fill('w1 w2 w3'), { max_new_tokens: 20, do_sample: true, temperature: 5, seed })).map((r) => r.ids)
+  const first = await ids(1)
+  assert.deepEqual(await ids(1), first)
+  assert.notDeepEqual(await ids(2), first)
+  await assert.rejects(ids(1.5), /seed/)
+})
+
 test('chats', async () => {
   const messages = [{ role: 'user', content: 'w1' }]
   const chat = { messages, tools: [{ name: 'w2' }], add_generation_prompt: true }

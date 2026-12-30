@@ -101,6 +101,8 @@ export interface GenerationOptions {
   typical_p?: number
   epsilon_cutoff?: number
   eta_cutoff?: number
+  /** A whole number. The same one gives the same result; without it, each call has another. */
+  seed?: number
   sequence_bias?: [number[], number][]
   repetition_penalty?: number
   no_repeat_ngram_size?: number
