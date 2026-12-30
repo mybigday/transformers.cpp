@@ -2,7 +2,7 @@
 name: React Native
 on:
   pull_request:
-    paths: ["bindings/c/**", "bindings/common/**", "bindings/react-native/**", "tests/react-native/**", "cmake/**", "packages/transformers.rn/**", packages/pack.mjs, package.json, .github/workflows/react-native.yml]
+    paths: ["bindings/c/**", "bindings/common/**", "!**/*.d.ts", "bindings/react-native/**", "tests/react-native/**", "cmake/**", "packages/transformers.rn/**", packages/pack.mjs, package.json, .github/workflows/react-native.yml]
   workflow_dispatch:
 
 permissions:
@@ -35,15 +35,20 @@ jobs:
 
   ios:
     runs-on: macos-latest
+    env:
+      # The objects of ci.yml are used again, with the same settings.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: 1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - id: framework
-        uses: actions/cache@v4 # also of npm.yml
-        with: { path: bindings/react-native/ios/TransformersCpp.xcframework, key: "xcframework-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'include/**', 'src/**', 'third_party/**', 'tools/serve/**', 'bindings/c/**', 'bindings/common/**', 'bindings/react-native/ios/build.sh') }}" }
-      - if: steps.framework.outputs.cache-hit != 'true'
-        run: bindings/react-native/ios/build.sh > build.log 2>&1 || { grep -E "error|Error" -A3 build.log | head -80; tail -40 build.log; exit 1; }
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with: { key: ios, max-size: 1G, save: false } # by ci.yml, on main
+      - run: bindings/react-native/ios/build.sh
       - *app
       - run: |
           cd "$RUNNER_TEMP/TfcppTest/ios"
