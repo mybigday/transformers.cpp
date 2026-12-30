@@ -105,7 +105,7 @@ Pocket TTS is not among the models that [Optimum](https://github.com/huggingface
 | `mimi_decoder` | `audio_latents`, `num_frames` | `audio_values`, `audio_lengths` |
 | `mimi_encoder`, for voices of recordings | `input_values` | `audio_prompt_latents` |
 
-Qwen3-TTS is exported in the same way, from the model in the format of transformers, whose `processor_config.json` it needs too:
+[BricksDisplay/Qwen3-TTS-12Hz-0.6B-Base-ONNX](https://huggingface.co/BricksDisplay/Qwen3-TTS-12Hz-0.6B-Base-ONNX) has Qwen3-TTS. It is exported in the same way, from the model in the format of transformers, whose `processor_config.json` it needs too:
 
 | Graph | Inputs | Outputs |
 |---|---|---|
@@ -118,7 +118,7 @@ Qwen3-TTS is exported in the same way, from the model in the format of transform
 
 Qwen3-TTS runs small graphs many times for each second of speech. On a computer with many cores, set `intra_op_threads` to 8 or less: with all 32 of one, it took four times as long.
 
-MOSS-TTS-Nano is exported in the same way, with the codec MOSS-Audio-Tokenizer-Nano as two of its graphs. The original repo has a SentencePiece model, of which a `tokenizer.json` must be made, and no `generation_config.json`: its demo has `temperature` 0.8, `top_k` 25, `top_p` 0.95 and `repetition_penalty` 1.2. `input_ids` have the vocabulary of the text and then the codebooks, one after the other:
+[BricksDisplay/MOSS-TTS-Nano-100M-ONNX](https://huggingface.co/BricksDisplay/MOSS-TTS-Nano-100M-ONNX) has MOSS-TTS-Nano. It is exported in the same way, with the codec MOSS-Audio-Tokenizer-Nano as two of its graphs. The original repo has a SentencePiece model, of which a `tokenizer.json` must be made, and no `generation_config.json`: its demo has `temperature` 0.8, `top_k` 25, `top_p` 0.95 and `repetition_penalty` 1.2. `input_ids` have the vocabulary of the text and then the codebooks, one after the other:
 
 | Graph | Inputs | Outputs |
 |---|---|---|
