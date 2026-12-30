@@ -302,6 +302,9 @@ void test_unusual() {
     // An intersection of classes
     file["normalizer"] = { { "type", "Replace" }, { "pattern", { { "Regex", "[\\p{P}&&[^.]]" } } }, { "content", "" } };
     CHECK(ids("a.b!?") == Ids({ 2 }) && ids("[b&]") == Ids({ 1 }));
+    // Characters by number; an escaped backslash before a "u" is not one
+    file["normalizer"]["pattern"]["Regex"] = "[^\\u0061-\\u0062]|\\\\u0061";
+    CHECK(ids("\u4f60a!") == Ids({ 0 }));
     // A pattern that matches nothing, between all characters
     file["normalizer"] = { { "type", "Replace" }, { "pattern", { { "Regex", "" } } }, { "content", "x" } };
     CHECK(ids("ab") == Ids({ 4 }));

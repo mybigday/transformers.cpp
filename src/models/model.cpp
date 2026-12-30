@@ -187,12 +187,15 @@ ModelContext ModelContext::part(const std::string & name) const {
     options.session   = options_.session;
     options.dtype     = dtype_of(name);
     ModelContext out(it->second, backend_, options, registry_);
-    if (!options_.graph_dtypes.count(name) && !out.has_dtype("model", options.dtype)) out.options_.dtype.clear();
+    if (!options_.graph_dtypes.count(name) && !out.has_dtype(out.has_graph("model") ? "model" : "decoder_model", options.dtype)) out.options_.dtype.clear();
     return out;
 }
 
 std::shared_ptr<Model> ModelContext::part_or_graph(const std::string & name, const std::string & stem) {
-    if (const auto it = options_.parts.find(name); it != options_.parts.end() && it->second) return part(name).model({ { "model", "model" } });
+    if (const auto it = options_.parts.find(name); it != options_.parts.end() && it->second) {
+        ModelContext other = part(name);
+        return other.model({ { "model", other.has_graph("model") || !other.has_graph("decoder_model") ? "model" : "decoder_model" } });
+    }
     const std::string base = options_.subfolder.empty() ? stem : options_.subfolder + "/" + stem;
     if (!has_graph(stem)) throw Error("the model needs another one: set '" + name + "' in LoadOptions::parts, or add its graph to this model as '" + base + backend_->graph_extension() + "'");
     ModelContext own(source_, backend_, options_, registry_);

@@ -75,13 +75,14 @@ A prepared speaker is for the model that made it, in every dtype; another model 
 
 | | The voice is |
 |---|---|
-| Kokoro and StyleTTS 2, Supertonic, SpeechT5 | numbers: `speaker_embeddings`, or by name |
+| Kokoro and StyleTTS 2, Supertonic, Phonon, SpeechT5 | numbers: `speaker_embeddings`, or by name |
 | Chatterbox, also Turbo and Multilingual | a recording, `speaker_audio`, or what was made of one, `prepared_speaker` |
 | OuteTTS | `speaker`, a file of the outetts library, which also makes them |
+| Orpheus | a name before the text: `tara: Hello there.` |
 
 ### Models
 
-VITS and MMS, Kokoro and StyleTTS 2, Supertonic, SpeechT5, OuteTTS, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
+VITS and MMS, Kokoro and StyleTTS 2, Supertonic (1 to 3), Phonon, SpeechT5, OuteTTS, Orpheus, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
 
 ```cpp
 #include <transformers/phonemizer.h>
@@ -91,7 +92,9 @@ o.phonemize = pinyin("cpp-pinyin/data/dialects/mandarin");     // Bert-VITS2, th
 o.phonemize = chinese_and_words(pinyin(dictionary), phonemis("en-us", data)); // the same, for Chinese with English words
 ```
 
-OuteTTS needs a codec, which makes sound of what the model writes: WavTokenizer for 0.2 and 0.3, DAC for 1.0. Give it as `LoadOptions::parts["codec"]`, or copy its `onnx/model.onnx` to `onnx/codec_decode.onnx` (`model_int8.onnx` to `codec_decode_int8.onnx`) in the directory of OuteTTS. Then one GTUF file has both. `graph_dtypes["codec_decode"]` chooses its dtype; without that it is `dtype`, or what there is when the codec does not have this one.
+The multilingual models read the language from the text: `<ja>こんにちは。</ja>` for Supertonic 2 and 3, `[zh]你好。` for Chatterbox Multilingual, which reads Chinese much better in simplified characters. The repo of the latter needs a `config.json`, as [BricksDisplay/chatterbox-multilingual-ONNX](https://huggingface.co/BricksDisplay/chatterbox-multilingual-ONNX) has it.
+
+OuteTTS and Orpheus need a codec, which makes sound of what the model writes: WavTokenizer for OuteTTS 0.2 and 0.3, DAC for 1.0, and [SNAC](https://huggingface.co/onnx-community/snac_24khz-ONNX) for Orpheus. Give it as `LoadOptions::parts["codec"]`, or copy its `onnx/model.onnx` (`decoder_model.onnx` of SNAC) to `onnx/codec_decode.onnx`, and `model_int8.onnx` to `codec_decode_int8.onnx`, in the directory of the model. Then one GTUF file has both. `graph_dtypes["codec_decode"]` chooses its dtype; without that it is `dtype`, or what there is when the codec does not have this one.
 
 A function of your own for Bert-VITS2 gets two kinds of text: Chinese characters, for which it returns the pinyin of each ("ni2 hao3"), and a word of another script, for which it returns IPA ("hɛlˈoʊ"). The model reads these words with the sounds of English.
 

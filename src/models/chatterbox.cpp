@@ -14,10 +14,6 @@ namespace {
 
 constexpr int64_t kStartSpeech = 6561, kStopSpeech = 6562, kSilence = 4299;
 
-bool is_chinese(char32_t c) {
-    return (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0x20000 && c <= 0x2ebef) || (c >= 0x2f800 && c <= 0x2fa1f);
-}
-
 // A language model that goes on with the speech tokens of a recording, and a decoder that makes a waveform of them in the
 // voice of the recording. Chatterbox, Chatterbox Turbo and Chatterbox Multilingual.
 class Chatterbox final : public TextToAudioModel {
@@ -62,9 +58,10 @@ public:
         std::copy_n(text.as<float>(), text.count(), all.as<float>() + heard.count());
         context["inputs_embeds"] = make_value(std::move(all));
 
-        // Ids that no token has stand for the recording
-        std::vector<int64_t> prompt(static_cast<size_t>(heard.shape()[1]), -1);
-        prompt.insert(prompt.end(), ids.as<int64_t>(), ids.as<int64_t>() + ids.count());
+        // Ids that no token has stand for the recording and the text. Tokens of text have the numbers of some that are speech, which
+        // the penalty for repetition would take for these.
+        std::vector<int64_t> prompt(static_cast<size_t>(shape[1]), -1);
+        prompt.back() = kStartSpeech;
         const auto chosen = transformers::generate(decoder_, { prompt }, options, nullptr, nullptr, nullptr, context).at(0).ids;
 
         const Tensor         begin = voice.at("audio_tokens")->to_cpu();
@@ -132,31 +129,33 @@ private:
         return voice_;
     }
 
-    void read_cangjie(const nlohmann::json & list) { // of "<character>\t<keys>"
+    // Of "<character>\t<keys>". Characters with the same keys have a number, but for the first one. Many characters are there more than
+    // once, and the last keys count.
+    void read_cangjie(const nlohmann::json & list) {
+        std::map<std::string, std::vector<std::string>> same;
         for (const auto & entry : list) {
             const auto   text = entry.get<std::string>();
             const size_t tab  = text.find('\t');
             if (tab == std::string::npos || tab == 0) continue;
+            std::string code = text.substr(tab + 1, text.find('\t', tab + 1) - tab - 1);
+            const std::string character = text.substr(0, tab);
+            auto &            all       = same[code];
+            const size_t      number    = static_cast<size_t>(std::find(all.begin(), all.end(), character) - all.begin());
+            all.push_back(character);
+            if (number) code += std::to_string(number);
             std::string keys;
-            for (const char key : text.substr(tab + 1)) (keys += "[cj_") += { key, ']' };
-            cangjie_.emplace(text.substr(0, tab), std::move(keys));
+            for (const char key : code) (keys += "[cj_") += { key, ']' };
+            cangjie_[character] = keys + "[cj_.]";
         }
     }
 
     std::string to_cangjie(const std::string & text) const {
         std::string out;
-        bool        after_text = false; // that is not Chinese, or is not the first character
         unicode::for_each(text, [&](char32_t c, size_t start, size_t end) {
-            const auto it = cangjie_.find(text.substr(start, end - start));
-            if (it != cangjie_.end()) {
-                if (!out.empty()) out += ' ';
-                out += it->second;
-                after_text = false;
-            } else if (!is_chinese(c)) {
-                if (!out.empty() && !after_text) out += ' ';
-                out.append(text, start, end - start);
-                after_text = true;
-            }
+            const std::string character = text.substr(start, end - start);
+            const auto        it        = cangjie_.find(character);
+            if (!unicode::is_han(c) || c == 0x3007) out += character; // the list has punctuation too, which the model would say
+            else if (it != cangjie_.end()) out += it->second;
         });
         return out;
     }
