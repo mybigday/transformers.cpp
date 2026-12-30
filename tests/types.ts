@@ -37,7 +37,7 @@ export async function native(options: RuntimeOptions) {
   const speak = await model.pipeline('text-to-audio')
   const speaker = await speak.createSpeaker({ $file: 'a.wav' }, { path: 'a.speaker' })
   same<typeof speaker, Uint8Array>(true)
-  await speak('Hello', { speaker, seed: 1 } as object)
+  await speak('Hello', { speaker, seed: 1 })
   await speak('Hello', { speaker: { $file: 'a.speaker' }, exaggeration: 0.7 })
   await speak('Hello', { voice: 'af_heart' })
   // @ts-expect-error

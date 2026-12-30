@@ -72,6 +72,10 @@ GenerationOptions GenerationOptions::from_json(const Json & config) {
             throw Error(std::string("bad '") + name + "' in the generation config: " + e.what());
         }
     });
+    if (const auto it = config.find("seed"); it != config.end() && !it->is_null()) {
+        if (!it->is_number_integer()) throw Error("bad 'seed' in the generation config: it must be a whole number");
+        out.seed = it->get<uint64_t>();
+    }
     return out;
 }
 
