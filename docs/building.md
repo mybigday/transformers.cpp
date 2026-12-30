@@ -20,7 +20,7 @@ target_link_libraries(app PRIVATE transformers::pipelines)
 | `transformers::transformers` | model files, backends and graphs |
 | `transformers::pipelines` | also tokenizers, processors and all tasks |
 | `transformers::grammar` | [structured output](text-generation.md#structured-output) |
-| `transformers::phonemizers` | [phonemes and pinyin](speech.md#text-to-speech-and-music) for speech models |
+| `transformers::phonemizers` | [phonemes and pinyin](speech.md#phonemes) for speech models |
 
 ## Options
 

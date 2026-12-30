@@ -21,6 +21,14 @@ using Ids = std::vector<int64_t>;
 // Qwen3-TTS. A decoder, the talker, chooses the first code of each frame, and a small one, the code predictor, the others, which it
 // reads one after the other. The sum of what all codes of a frame stand for is what the talker reads next.
 // The graphs have one vocabulary for all codebooks: that of the talker, and then the codes of each of the others.
+//
+// The graphs, which Optimum exports with custom_onnx_configs from the model in the format of transformers:
+//   embed_tokens          input_ids -> inputs_embeds, after the projection
+//   embed_codes           input_ids [batch, frames, codes] -> inputs_embeds, the sum of the codes
+//   decoder_model_merged  inputs_embeds, attention_mask, position_ids, past_key_values.* -> logits, hidden_states, present.*
+//   code_predictor        the same -> logits of codebooks 2 to 16, present.*
+//   speaker_encoder       input_features -> speaker_embeddings
+//   codec_decode          audio_codes -> audio_values
 class Qwen3TTS final : public TextToAudioModel {
 public:
     explicit Qwen3TTS(ModelContext & context)
