@@ -1,7 +1,7 @@
 {
   "name": "transformers.cpp",
   "private": true,
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Makes the npm packages in packages/",
   "license": "Apache-2.0",
   "author": "Hans <hans.chen@bricks.tools>",

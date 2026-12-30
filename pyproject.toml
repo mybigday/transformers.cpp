@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "transformers-cpp"
-version = "0.0.1"
+version = "0.0.3"
 description = "Runs the models of transformers.js natively"
 readme = "docs/python.md"
 license = { text = "Apache-2.0" }
