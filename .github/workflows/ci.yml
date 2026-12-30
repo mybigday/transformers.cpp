@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
     paths-ignore: &no-code ["**.md", "docs/**", LICENSE, THIRD_PARTY_NOTICES.txt, ".github/ISSUE_TEMPLATE/**", "packages/**", .github/workflows/docs.yml, .github/workflows/npm.yml] # see docs.yml and npm.yml
   pull_request:
     paths-ignore: *no-code
@@ -10,7 +10,8 @@ on:
 permissions:
   contents: read
 
-# A new push to a branch ends the run of the one before. On main each commit is tested, and leaves its objects for all branches.
+# A new push to a branch ends the run of the one before. On main each commit is tested, and leaves its objects for all branches. Only
+# main saves them, as a repo has 10 GB for caches, and those of some more runs would push them out.
 concurrency:
   group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
@@ -47,7 +48,7 @@ jobs:
           python -m pip download --no-deps --only-binary=:all: -d litert "ai-edge-litert==$LITERT"
           python -m zipfile -e litert/*.whl litert
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
-        with: { key: "native-${{ matrix.pkg }}", evict-old-files: job }
+        with: { key: "native-${{ matrix.pkg }}", evict-old-files: job, save: "${{ github.ref == 'refs/heads/main' }}" }
       - if: runner.os != 'Windows'
         run: cmake -B build -DTFCPP_WERROR=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4
       - if: runner.os == 'Windows' # with Ninja, as Visual Studio projects cannot use ccache
@@ -102,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
-        with: { key: "sanitizers", evict-old-files: job }
+        with: { key: "sanitizers", evict-old-files: job, save: "${{ github.ref == 'refs/heads/main' }}" }
       # Without optimization and with relocations as they are, the tests take three times the space, more than the disk has.
       - run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG="-O1 -g1" -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g1" -DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,pack-relative-relocs -DCMAKE_C_FLAGS="-fsanitize=address,undefined" -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
       - run: cmake --build build --parallel 4
@@ -115,9 +116,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
-        with: { key: "android-${{ matrix.abi }}", evict-old-files: job }
+        with: { key: "android-${{ matrix.abi }}", evict-old-files: job, save: "${{ github.ref == 'refs/heads/main' }}" }
       - run: cmake -B build -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=24
       - run: cmake --build build --parallel 4
+
+  # For npm.yml and react-native.yml, which use its objects
+  ios:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with: { key: ios, evict-old-files: job, max-size: 1G }
+      - run: bindings/react-native/ios/build.sh
 
   web:
     runs-on: ubuntu-latest
@@ -134,16 +145,17 @@ jobs:
           echo "EMSDK=$EMSDK" >> "$GITHUB_ENV"
           printf '%s\n' "$EMSDK" "$EMSDK/upstream/emscripten" >> "$GITHUB_PATH"
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
-        with: { key: "web-6.0.13", evict-old-files: job }
+        with: { key: "web-6.0.13", evict-old-files: job, save: "${{ github.ref == 'refs/heads/main' }}" }
       - run: |
           npm install --prefix ort --ignore-scripts "onnxruntime-web@$ORT" "onnxruntime-node@$ORT" "@litertjs/core@2.6.0"
           for async in jspi asyncify; do
-            emcmake cmake -B build-web-$async -DTFCPP_WEB_ASYNC=$async
-            cmake --build build-web-$async --parallel 4
+            # Where build.sh has it, so that npm.yml finds the objects
+            emcmake cmake -B bindings/web/build/$async -DTFCPP_WEB_ASYNC=$async
+            cmake --build bindings/web/build/$async --parallel 4
           done
           cmake -B build -DTFCPP_BUILD_TESTS=OFF -DTFCPP_PIPELINES=OFF && cmake --build build --parallel 4
           mkdir -p dist/fx dist/web && cp tests/fixtures/*.onnx* dist/fx/ && echo '{"model_type":"fixture"}' > dist/fx/config.json
           build/tfcpp pack dist/fx dist/web/fixtures.gtuf
           build/tfcpp pack tests/fixtures/tflite/text dist/web/text.gtuf
-          GTUF_DIR=dist/web node tests/web/run.mjs ort/node_modules/onnxruntime-web/dist build-web-jspi build-web-asyncify
-          VK_DRIVER_FILES=/opt/google/chrome/vk_swiftshader_icd.json node tests/web/node.mjs ort/node_modules/onnxruntime-node build-web-asyncify
+          GTUF_DIR=dist/web node tests/web/run.mjs ort/node_modules/onnxruntime-web/dist bindings/web/build/jspi bindings/web/build/asyncify
+          VK_DRIVER_FILES=/opt/google/chrome/vk_swiftshader_icd.json node tests/web/node.mjs ort/node_modules/onnxruntime-node bindings/web/build/asyncify

@@ -11,11 +11,10 @@ mkdir -p "$work/headers"
 cp "$root/bindings/c/tfcpp.h" "$work/headers/"
 libraries=
 build() { # name, system, sdk, architectures, first version
-    cmake -S "$root" -B "$work/$1" -G Xcode -DCMAKE_SYSTEM_NAME="$2" -DCMAKE_OSX_SYSROOT="$3" -DCMAKE_OSX_ARCHITECTURES="$4" -DCMAKE_OSX_DEPLOYMENT_TARGET="$5" \
-        -DTFCPP_BUILD_TOOLS=OFF -DTFCPP_BUILD_TESTS=OFF -DTFCPP_GRAMMAR=OFF -DTFCPP_PINYIN=OFF -DTFCPP_PHONEMIS=OFF -DTFCPP_BINDING_C=ON -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
-    cmake --build "$work/$1" --config Release --target tfcpp-c
-    # Below *.build are the parts that Xcode made the libraries of, one for each architecture.
-    find "$work/$1" -name '*.a' -path '*Release*' ! -path '*.build/*' -print0 | xargs -0 libtool -static -o "$work/$1/libtfcpp-all.a"
+    cmake -S "$root" -B "$work/$1" -DCMAKE_SYSTEM_NAME="$2" -DCMAKE_OSX_SYSROOT="$3" -DCMAKE_OSX_ARCHITECTURES="$4" -DCMAKE_OSX_DEPLOYMENT_TARGET="$5" \
+        -DTFCPP_BUILD_TOOLS=OFF -DTFCPP_BUILD_TESTS=OFF -DTFCPP_GRAMMAR=OFF -DTFCPP_PINYIN=OFF -DTFCPP_PHONEMIS=OFF -DTFCPP_BINDING_C=ON -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$work/$1" --target tfcpp-c --parallel "$(sysctl -n hw.ncpu)"
+    find "$work/$1" -name '*.a' ! -name libtfcpp-all.a -print0 | xargs -0 libtool -static -o "$work/$1/libtfcpp-all.a"
     libraries="$libraries -library $work/$1/libtfcpp-all.a -headers $work/headers"
 }
 build ios iOS iphoneos arm64 15.1
