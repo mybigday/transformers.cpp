@@ -624,6 +624,107 @@ void test_pocket_tts() { // like Phonon, with one frame at a time, and voices ma
     CHECK(speak->run("a", options).samples == out && heard.empty() && voice == Wave({ 7, 7 }));
 }
 
+void test_qwen3_tts() { // a decoder for the first code of each frame, and another one for the others
+    Repo repo;
+    repo.file("config.json", { { "model_type", "qwen3_tts" }, { "audio_pad_token_id", 10 }, { "num_code_groups", 3 }, { "text_config", { { "vocab_size", 12 } } }, { "code_predictor_config", { { "vocab_size", 4 } } }, { "speaker_encoder_config", json::object() } });
+    repo.file("processor_config.json", { { "codec_bos_token_id", 4 }, { "codec_eos_token_id", 5 }, { "codec_pad_token_id", 6 }, { "codec_think_token_id", 7 }, { "codec_nothink_token_id", 8 }, { "codec_think_bos_token_id", 9 }, { "codec_think_eos_token_id", 10 },
+                                         { "language_ids", { { "chinese", 11 } } }, { "feature_extractor", { { "feature_size", 4 }, { "n_fft", 16 }, { "win_length", 16 }, { "hop_length", 8 } } } });
+    repo.file("generation_config.json", { { "do_sample", false }, { "repetition_penalty", 1.0 }, { "min_new_tokens", 2 }, { "subtalker_dosample", false } });
+    repo.file("tokenizer.json", { { "added_tokens", json::array({ { { "id", 2 }, { "content", "<|im_start|>assistant\n" }, { "special", true } }, { { "id", 11 }, { "content", "<tts_text_bos>" }, { "special", true } }, { { "id", 12 }, { "content", "<tts_text_eod>" }, { "special", true } } }) }, { "pre_tokenizer", { { "type", "Split" }, { "pattern", { { "Regex", "\\S" } } }, { "behavior", "Isolated" } } },
+                                  { "model", { { "type", "WordLevel" }, { "unk_token", "?" }, { "vocab", { { "?", 0 }, { "a", 1 }, { "b", 3 } } } } } });
+    repo.file("tokenizer_config.json", json::object());
+    using Wave = std::vector<float>;
+    const auto wave = [](const ValuePtr & v) {
+        const Tensor t = v->to_cpu();
+        return Wave(t.as<float>(), t.as<float>() + t.count());
+    };
+    const auto key = [](const char * name) { return info(name, DType::f32, { 1, 1, -1, 1 }); };
+    // Text stands for 100 times its number, so that the sums show both
+    repo.graph("embed_tokens", { { info("input_ids", DType::i64, { 1, -1 }) }, { info("inputs_embeds", DType::f32, { 1, -1, 1 }) }, [](const ValueMap & in) {
+        const Tensor ids = in.at("input_ids")->to_cpu();
+        Wave         out;
+        for (size_t i = 0; i < ids.count(); ++i) out.push_back(static_cast<float>(100 * ids.as<int64_t>()[i]));
+        return ValueMap{ { "inputs_embeds", floats({ 1, ids.shape()[1], 1 }, out) } };
+    } });
+    repo.graph("embed_codes", { { info("input_ids", DType::i64, { 1, -1, -1 }) }, { info("inputs_embeds", DType::f32, { 1, -1, 1 }) }, [](const ValueMap & in) {
+        const Tensor ids  = in.at("input_ids")->to_cpu();
+        const auto   each = static_cast<size_t>(ids.shape()[2]);
+        Wave         out(ids.count() / each);
+        for (size_t i = 0; i < ids.count(); ++i) out[i / each] += static_cast<float>(ids.as<int64_t>()[i]);
+        return ValueMap{ { "inputs_embeds", floats({ 1, ids.shape()[1], 1 }, out) } };
+    } });
+    std::vector<Wave> talker, predictor;
+    int64_t           ends = 3; // the number of frames
+    repo.graph("decoder_model_merged", { { info("inputs_embeds", DType::f32, { 1, -1, 1 }), info("attention_mask", DType::i64, { 1, -1 }), info("position_ids", DType::i64, { 1, -1 }), key("past_key_values.0.key"), key("past_key_values.0.value") },
+                                         { info("logits", DType::f32, { 1, -1, 12 }), info("hidden_states", DType::f32, { 1, -1, 1 }), key("present.0.key"), key("present.0.value") }, [&](const ValueMap & in) {
+        const int64_t now = in.at("inputs_embeds")->shape()[1], past = in.at("past_key_values.0.key")->shape()[2];
+        const Tensor  places = in.at("position_ids")->to_cpu();
+        CHECK(in.at("attention_mask")->shape()[1] == past + now && places.shape() == Shape({ 1, now }) && places.as<int64_t>()[0] == past && places.as<int64_t>()[now - 1] == past + now - 1);
+        if (!past) talker.clear();
+        const auto frame = static_cast<int64_t>(talker.size());
+        talker.push_back(wave(in.at("inputs_embeds")));
+        Wave logits(static_cast<size_t>(12 * now)), hidden(static_cast<size_t>(now));
+        float * last = logits.data() + 12 * (now - 1);
+        last[7] = 9;                             // no code of sound
+        last[5] = frame >= ends || !frame ? 8 : 0; // the end, which cannot be the first one
+        last[frame % 4] = 5;
+        hidden.back() = static_cast<float>(1000 + frame);
+        const auto kv = make_value(Tensor(DType::f32, { 1, 1, past + now, 1 }));
+        return ValueMap{ { "logits", floats({ 1, now, 12 }, logits) }, { "hidden_states", floats({ 1, now, 1 }, hidden) }, { "present.0.key", kv }, { "present.0.value", kv } };
+    } });
+    repo.graph("code_predictor", { { info("inputs_embeds", DType::f32, { 1, -1, 1 }), info("attention_mask", DType::i64, { 1, -1 }), info("position_ids", DType::i64, { 1, -1 }), key("past_key_values.0.key"), key("past_key_values.0.value") },
+                                   { info("logits", DType::f32, { 1, 1, 8 }), key("present.0.key"), key("present.0.value") }, [&](const ValueMap & in) {
+        const int64_t now = in.at("inputs_embeds")->shape()[1], past = in.at("past_key_values.0.key")->shape()[2];
+        CHECK(in.at("attention_mask")->shape()[1] == past + now && in.at("position_ids")->to_cpu().as<int64_t>()[now - 1] == past + now - 1);
+        predictor.push_back(wave(in.at("inputs_embeds")));
+        const auto kv = make_value(Tensor(DType::f32, { 1, 1, past + now, 1 }));
+        return ValueMap{ { "logits", floats({ 1, 1, 8 }, { 0, 3, 0, 0, 0, 0, 7, 0 }) }, { "present.0.key", kv }, { "present.0.value", kv } }; // 1, and then 2
+    } });
+    Shape heard;
+    repo.graph("speaker_encoder", { { info("input_features", DType::f32, { 1, -1, 4 }) }, { info("speaker_embeddings", DType::f32, { 1, 1 }) }, [&](const ValueMap & in) {
+        heard = in.at("input_features")->shape();
+        const Wave mel = wave(in.at("input_features"));
+        CHECK(std::all_of(mel.begin(), mel.end(), [](float x) { return std::abs(x - std::log(1e-5f)) < 1e-4f; })); // silence
+        return ValueMap{ { "speaker_embeddings", floats({ 1, 1 }, { 0.5f }) } };
+    } });
+    std::vector<int64_t> lengths;
+    repo.graph("codec_decode", { { info("audio_codes", DType::i64, { 1, -1, 3 }) }, { info("audio_values", DType::f32, { 1, 1, -1 }) }, [&](const ValueMap & in) {
+        const Tensor codes = in.at("audio_codes")->to_cpu();
+        lengths.push_back(codes.shape()[1]);
+        Wave out;
+        for (size_t f = 0; f < codes.count() / 3; ++f) {
+            const int64_t * c = codes.as<int64_t>() + 3 * f;
+            CHECK(c[1] == 1 && c[2] == 2);
+            out.insert(out.end(), 1920, static_cast<float>(c[0]));
+        }
+        return ValueMap{ { "audio_values", floats({ 1, 1, static_cast<int64_t>(out.size()) }, out) } };
+    } });
+    const auto           speak = pipeline<TextToAudio>(repo.tmp.path, repo.backend);
+    TextToAudio::Options options;
+    CHECK(speak->speaker_sampling_rate() == 24000);
+    CHECK_ERROR(speak->run("a", options), "set speaker_audio");
+    options.speaker_audio = Audio{ Wave(40), 24000 };
+    CHECK_ERROR(speak->run("[zh] ", options), "no text");
+    Wave samples = speak->run("ab", options).samples;
+    CHECK(samples.size() == 3 * 1920 && samples[0] == 0 && samples[1920] == 1 && samples[2 * 1920] == 2);
+    CHECK(heard == Shape({ 1, 5, 4 }));
+    // The first letter is in the prompt, and the next one, the end and a filler come with the frames
+    CHECK(talker[0] == Wave({ 200, 1008, 1009, 1010, 1000.5f, 1106, 104 }));
+    CHECK(talker[1] == Wave({ 300 + 0 + 13 + 18 }) && talker[2] == Wave({ 1200 + 1 + 13 + 18 }) && talker[3] == Wave({ 1000 + 2 + 13 + 18 }) && talker.size() == 4);
+    CHECK(predictor.size() == 6 && predictor[0] == Wave({ 1000, 0 }) && predictor[1] == Wave({ 13 }) && predictor[2] == Wave({ 1001, 1 }));
+    // Prepared, with a language, and more than the codec takes at once
+    const auto made = speak->create_speaker(*options.speaker_audio);
+    options.speaker_audio.reset();
+    made->save(repo.tmp.path / "made.speaker");
+    options.prepared_speaker = Speaker::load(repo.tmp.path / "made.speaker");
+    options.max_new_tokens   = 310;
+    ends                     = 1000;
+    lengths.clear();
+    samples = speak->run("[zh] a", options).samples;
+    CHECK(talker[0] == Wave({ 200, 1007, 1009, 1011, 1010, 1000.5f, 1106, 104 }));
+    CHECK(lengths == std::vector<int64_t>({ 300, 35 }) && samples.size() == 310 * 1920 && samples[309 * 1920] == 1);
+}
+
 void test_chinese_with_english() { // Bert-VITS2
     Repo repo;
     repo.file("config.json", { { "model_type", "bert_vits2" } });
@@ -724,6 +825,7 @@ int main() {
     test_orpheus();
     test_phonon();
     test_pocket_tts();
+        test_qwen3_tts();
         test_chinese_with_english();
         test_decision();
     } catch (const std::exception & e) {
