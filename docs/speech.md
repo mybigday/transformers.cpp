@@ -63,7 +63,7 @@ const Voices voices(*open_model("Kokoro-82M-v1.0-ONNX"));
 voices.choose("af_heart", o); // voices.names() has all
 ```
 
-Chatterbox, Pocket TTS and Qwen3-TTS speak like a recording: a few seconds with 24000 samples per second as `speaker_audio`. They have to listen to that first. For a voice that is used again, do this once:
+Chatterbox, Pocket TTS, Qwen3-TTS and MOSS-TTS-Nano speak like a recording: a few seconds as `speaker_audio`, with 24000 samples per second, or 48000 for MOSS-TTS-Nano (`speaker_sampling_rate()` tells). They have to listen to that first. For a voice that is used again, do this once:
 
 ```cpp
 auto amy = speak->create_speaker(recording); // keep as many of these as you like
@@ -79,12 +79,13 @@ A prepared speaker is for the model that made it, in every dtype; another model 
 | Chatterbox, also Turbo and Multilingual | a recording, `speaker_audio`, or what was made of one, `prepared_speaker` |
 | Pocket TTS | the same, or by name |
 | Qwen3-TTS, the Base models | a recording or what was made of one, without the text that is spoken in it |
+| MOSS-TTS-Nano | the same; without one it makes a voice up |
 | OuteTTS | `speaker`, a file of the outetts library, which also makes them |
 | Orpheus | a name before the text: `tara: Hello there.` |
 
 ### Models
 
-VITS and MMS, Kokoro and StyleTTS 2, Supertonic (1 to 3), Phonon, Pocket TTS, Qwen3-TTS, SpeechT5, OuteTTS, Orpheus, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
+VITS and MMS, Kokoro and StyleTTS 2, Supertonic (1 to 3), Phonon, Pocket TTS, Qwen3-TTS, MOSS-TTS-Nano, SpeechT5, OuteTTS, Orpheus, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
 
 ```cpp
 #include <transformers/phonemizer.h>
@@ -116,6 +117,18 @@ Qwen3-TTS is exported in the same way, from the model in the format of transform
 | `codec_decode` | `audio_codes` | `audio_values` |
 
 Qwen3-TTS runs small graphs many times for each second of speech. On a computer with many cores, set `intra_op_threads` to 8 or less: with all 32 of one, it took four times as long.
+
+MOSS-TTS-Nano is exported in the same way, with the codec MOSS-Audio-Tokenizer-Nano as two of its graphs. The original repo has a SentencePiece model, of which a `tokenizer.json` must be made, and no `generation_config.json`: its demo has `temperature` 0.8, `top_k` 25, `top_p` 0.95 and `repetition_penalty` 1.2. `input_ids` have the vocabulary of the text and then the codebooks, one after the other:
+
+| Graph | Inputs | Outputs |
+|---|---|---|
+| `embed_tokens` | `input_ids` [batch, steps, tokens] | `inputs_embeds`, the sum of the tokens of each step |
+| `decoder_model_merged` | `inputs_embeds`, `attention_mask`, `position_ids`, `past_key_values.*` | `hidden_states` of the last step, `present.*` |
+| `code_predictor` | the same | `logits`: to go on, to end, and then the codes of each codebook; `present.*` |
+| `codec_encode`, for voices | `input_values` [batch, 2, samples], `past_key_values.*` | `audio_codes`, `present.*` |
+| `codec_decode` | `audio_codes` [batch, frames, 16], `past_key_values.*` | `audio_values` [batch, 2, samples], `present.*` |
+
+Its codec looks several seconds back. With the cache it takes the sound in parts, and its memory does not grow with the length. The two channels are mixed into one. With a voice, texts of more than 50 tokens are spoken in parts, with a short pause after each. 4 bits are too few for the codec: use 8 for its weights.
 
 OuteTTS and Orpheus need a codec, which makes sound of what the model writes: WavTokenizer for OuteTTS 0.2 and 0.3, DAC for 1.0, and [SNAC](https://huggingface.co/onnx-community/snac_24khz-ONNX) for Orpheus. Give it as `LoadOptions::parts["codec"]`, or copy its `onnx/model.onnx` (`decoder_model.onnx` of SNAC) to `onnx/codec_decode.onnx`, and `model_int8.onnx` to `codec_decode_int8.onnx`, in the directory of the model. Then one GTUF file has both. `graph_dtypes["codec_decode"]` chooses its dtype; without that it is `dtype`, or what there is when the codec does not have this one.
 

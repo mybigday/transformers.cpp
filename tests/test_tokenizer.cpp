@@ -308,6 +308,9 @@ void test_unusual() {
     // A pattern that matches nothing, between all characters
     file["normalizer"] = { { "type", "Replace" }, { "pattern", { { "Regex", "" } } }, { "content", "x" } };
     CHECK(ids("ab") == Ids({ 4 }));
+    // Text that is empty before a prefix stays so
+    file["normalizer"] = { { "type", "Sequence" }, { "normalizers", { { { "type", "Strip" } }, { { "type", "Prepend" }, { "prepend", "a" } } } } };
+    CHECK(ids("\n").empty() && ids("\n.b") == Ids({ 2 }));
     file.erase("normalizer");
     // A template that has its token under another name, and nothing for pairs
     file["post_processor"] = { { "type", "TemplateProcessing" }, { "single", { { { "SpecialToken", { { "id", "x" }, { "type_id", 0 } } } }, { { "Sequence", { { "id", "A" }, { "type_id", 0 } } } } } },
