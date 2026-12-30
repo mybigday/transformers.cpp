@@ -107,9 +107,9 @@ std::string encode_base64(std::string_view bytes) {
 
 std::string decode_base64(std::string_view text) {
     static const auto values = [] {
-        std::array<int8_t, 256> all{};
+        std::array<int, 256> all{};
         all.fill(-1);
-        for (int i = 0; i < 64; ++i) all[static_cast<uint8_t>(kBase64[i])] = static_cast<int8_t>(i);
+        for (int i = 0; i < 64; ++i) all[static_cast<uint8_t>(kBase64[i])] = i;
         all['-'] = 62; // as in URLs
         all['_'] = 63;
         return all;

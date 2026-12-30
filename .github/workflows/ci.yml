@@ -38,11 +38,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults: { run: { shell: bash } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - run: |
           curl -fsSLO "https://github.com/microsoft/onnxruntime/releases/download/v$ORT/onnxruntime-${{ matrix.pkg }}-$ORT.${{ matrix.ext }}"
           if [ "${{ matrix.ext }}" = zip ]; then 7z x -bso0 onnxruntime-*.zip; else tar xzf onnxruntime-*.tgz; fi
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with: { python-version: "3.12" }
       - run: |
           python -m pip download --no-deps --only-binary=:all: -d litert "ai-edge-litert==$LITERT"
@@ -63,7 +64,7 @@ jobs:
           export TFCPP_LITERT_LIBRARY="$root/litert/ai_edge_litert/${{ matrix.litert }}"
           test -f "$TFCPP_ORT_LIBRARY" && test -f "$TFCPP_LITERT_LIBRARY"
           ctest --test-dir build --output-on-failure
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 24 }
       - run: npm install --no-package-lock
       - if: runner.os != 'Windows'
@@ -101,7 +102,8 @@ jobs:
   sanitizers:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with: { key: "sanitizers", evict-old-files: job, save: "${{ github.ref == 'refs/heads/main' }}" }
       # Without optimization and with relocations as they are, the tests take three times the space, more than the disk has.
@@ -114,7 +116,8 @@ jobs:
     strategy:
       matrix: { abi: [arm64-v8a, armeabi-v7a] }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with: { key: "android-${{ matrix.abi }}", evict-old-files: job, save: "${{ github.ref == 'refs/heads/main' }}" }
       - run: cmake -B build -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=24
@@ -125,7 +128,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with: { key: ios, evict-old-files: job, max-size: 1G }
       - run: bindings/react-native/ios/build.sh
@@ -133,10 +137,11 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       # Always in the same directory, as ccache only knows objects again when the headers have the same paths. The libraries that
       # Emscripten builds for itself are in it too.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with: { path: ~/emsdk, key: emsdk-6.0.13 }
       - run: |
           test -d ~/emsdk || git clone --depth 1 --branch 6.0.13 https://github.com/emscripten-core/emsdk ~/emsdk
