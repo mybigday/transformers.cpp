@@ -40,7 +40,7 @@ const char kServeUsage[] =
     "      --dtype <type>  --subfolder <dir>  --provider <name>  --provider-option <key=value>  --threads <n>  --cache-length <n>\n"
     "      of the model that is named before them:\n"
     "      --part <name=path>        another model that it needs, such as codec=WavTokenizer for OuteTTS\n"
-    "      --voices <dir>            more voices: .bin, .speaker, .wav or .json files\n"
+    "      --voices <dir>            more voices: .bin, .speaker, .safetensors, .wav or .json files\n"
     "      --phonemis <language=dir> makes phonemes of text, with the data of Phonemis for a language, such as en-us\n"
     "      --pinyin <dir>            makes pinyin of Chinese, with the dictionary of cpp-pinyin\n"
     "      --quiet                   no line for each request\n";

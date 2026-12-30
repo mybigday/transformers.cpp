@@ -33,7 +33,7 @@ class Speaker {
 public:
     Speaker(std::string model, std::map<std::string, Tensor> values) : model_(std::move(model)), values_(std::move(values)) {}
 
-    /// Which model it is for: the same for all its dtypes
+    /// Which model it is for: the same for all its dtypes. Empty for a file of transformers that comes with a model, which does not say.
     const std::string &                   model() const { return model_; }
     const std::map<std::string, Tensor> & values() const { return values_; } ///< for models
 
@@ -51,7 +51,7 @@ private:
 
 /// The voices of a speech model by name: the files in "voices/" of its repo or GTUF file, and "default", which is default_voice.wav.
 /// The name is that of the file without its extension, and that says what it is: `.bin` for Options::speaker_embeddings, `.speaker`
-/// for a prepared Speaker, `.json` for a speaker of OuteTTS, and `.wav`, `.mp3` or `.flac` for a recording to speak like. When there
+/// for a prepared Speaker, `.safetensors` for one that transformers prepared, `.json` for a speaker of OuteTTS, and `.wav`, `.mp3` or `.flac` for a recording to speak like. When there
 /// are a prepared speaker and a recording of one name, it is the first.
 class Voices {
 public:

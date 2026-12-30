@@ -63,7 +63,7 @@ const Voices voices(*open_model("Kokoro-82M-v1.0-ONNX"));
 voices.choose("af_heart", o); // voices.names() has all
 ```
 
-Chatterbox speaks like a recording: a few seconds with 24000 samples per second as `speaker_audio`. It has to listen to that first. For a voice that is used again, do this once:
+Chatterbox and Pocket TTS speak like a recording: a few seconds with 24000 samples per second as `speaker_audio`. They have to listen to that first. For a voice that is used again, do this once:
 
 ```cpp
 auto amy = speak->create_speaker(recording); // keep as many of these as you like
@@ -77,12 +77,13 @@ A prepared speaker is for the model that made it, in every dtype; another model 
 |---|---|
 | Kokoro and StyleTTS 2, Supertonic, Phonon, SpeechT5 | numbers: `speaker_embeddings`, or by name |
 | Chatterbox, also Turbo and Multilingual | a recording, `speaker_audio`, or what was made of one, `prepared_speaker` |
+| Pocket TTS | the same, or by name |
 | OuteTTS | `speaker`, a file of the outetts library, which also makes them |
 | Orpheus | a name before the text: `tara: Hello there.` |
 
 ### Models
 
-VITS and MMS, Kokoro and StyleTTS 2, Supertonic (1 to 3), Phonon, SpeechT5, OuteTTS, Orpheus, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
+VITS and MMS, Kokoro and StyleTTS 2, Supertonic (1 to 3), Phonon, Pocket TTS, SpeechT5, OuteTTS, Orpheus, Chatterbox, Bert-VITS2 and MusicGen work. Some read phonemes, or pinyin, instead of letters. Link `transformers::phonemizers` for functions that make them ([phonemizer.h](../include/transformers/phonemizer.h)), or set `phonemize` to one of your own:
 
 ```cpp
 #include <transformers/phonemizer.h>
@@ -93,6 +94,14 @@ o.phonemize = chinese_and_words(pinyin(dictionary), phonemis("en-us", data)); //
 ```
 
 The multilingual models read the language from the text: `<ja>こんにちは。</ja>` for Supertonic 2 and 3, `[zh]你好。` for Chatterbox Multilingual, which reads Chinese much better in simplified characters. The repo of the latter needs a `config.json`, as [BricksDisplay/chatterbox-multilingual-ONNX](https://huggingface.co/BricksDisplay/chatterbox-multilingual-ONNX) has it.
+
+Pocket TTS is not among the models that [Optimum](https://github.com/huggingface/optimum-onnx) knows, but its `onnx_export_from_model` exports it with `custom_onnx_configs` and `fn_get_submodels`. These graphs are needed, in `onnx/`:
+
+| Graph | Inputs | Outputs |
+|---|---|---|
+| `model` | `input_ids`, `audio_prompt_latents`, `attention_mask`, `position_ids`, `noise`, `past_key_values.audio_latents`, `past_key_values.N.key` and `.value` | `audio_latents`, `eos_logits`, `present.*` |
+| `mimi_decoder` | `audio_latents`, `num_frames` | `audio_values`, `audio_lengths` |
+| `mimi_encoder`, for voices of recordings | `input_values` | `audio_prompt_latents` |
 
 OuteTTS and Orpheus need a codec, which makes sound of what the model writes: WavTokenizer for OuteTTS 0.2 and 0.3, DAC for 1.0, and [SNAC](https://huggingface.co/onnx-community/snac_24khz-ONNX) for Orpheus. Give it as `LoadOptions::parts["codec"]`, or copy its `onnx/model.onnx` (`decoder_model.onnx` of SNAC) to `onnx/codec_decode.onnx`, and `model_int8.onnx` to `codec_decode_int8.onnx`, in the directory of the model. Then one GTUF file has both. `graph_dtypes["codec_decode"]` chooses its dtype; without that it is `dtype`, or what there is when the codec does not have this one.
 

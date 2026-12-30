@@ -1,6 +1,7 @@
 #include "core/register.h"
 #include "math/random.h"
 #include "models/common/text_to_audio.h"
+#include "transformers/voices.h"
 #include "utils/json.h"
 #include "utils/string.h"
 
@@ -15,11 +16,13 @@ namespace {
 
 using Ids = std::vector<int64_t>;
 
-// Phonon: a decoder that goes on with the latents of a voice and the text, some frames at a time, each made of noise in one step.
-// Mimi makes the waveform of all frames.
-class GradiumPhononTTS final : public TextToAudioModel {
+// Pocket TTS, and Phonon, which is made like it: a decoder that goes on with a voice and the text, one or some frames at a time, each
+// made of noise in one step. Mimi makes the waveform of all frames.
+// Phonon's voices are latents that come with the model. Pocket TTS makes latents of a recording; the voices that come with it are what
+// the decoder has in its cache after it read them.
+class PocketTTS final : public TextToAudioModel {
 public:
-    explicit GradiumPhononTTS(ModelContext & context) : graphs_(context.model({ { "decoder", "model" }, { "codec", "mimi_decoder" } })), tokenizer_(context.tokenizer()) {
+    explicit PocketTTS(ModelContext & context) : graphs_(open(context)), tokenizer_(context.tokenizer()) {
         const auto generation = context.json("generation_config.json");
         auto       processor  = context.json("processor_config.json");
         if (processor.empty()) processor = context.json("preprocessor_config.json");
@@ -30,8 +33,18 @@ public:
         few_words_       = processor.value("short_text_max_words", size_t(4));
         tail_            = processor.value("frames_after_eos", size_t(2));
         tail_few_words_  = processor.value("frames_after_eos_short_text", size_t(4));
-        voice_size_      = context.config().at("audio_prompt_dim");
         latent_size_     = context.config().at("latent_dim");
+        voice_size_      = context.config().value("audio_prompt_dim", latent_size_);
+        with_numbers_    = context.config().contains("audio_prompt_dim");
+        has_mark_        = context.config().contains("audio_prompt_bos_token_id");
+        fade_in_         = static_cast<size_t>(number(processor, "fade_in_duration", 0) * sampling_rate_);
+        const auto & recording = processor.at("feature_extractor");
+        frame_size_      = recording.value("pad_to_multiple_of", size_t(0));
+        window_          = static_cast<size_t>(number(recording, "analysis_frame_duration", 0.02) * sampling_rate_);
+        fade_out_        = static_cast<size_t>(number(recording, "fade_out_duration", 0.02) * sampling_rate_);
+        pause_           = static_cast<size_t>(number(recording, "pause_duration", 0.08) * sampling_rate_);
+        silence_         = number(recording, "silence_floor_db", 35);
+        end_on_pause_    = recording.value("end_on_pause", true);
         frame_rate_      = context.config().at("frame_rate");
         for (const auto & input : graphs_->session("decoder").inputs()) {
             if (input.name == "noise" && input.shape.size() == 3) block_ = input.shape[1];
@@ -71,34 +84,87 @@ public:
         const double  spread  = options.do_sample.value_or(false) ? options.temperature.value_or(1) : 0; // the variance of the noise
         if (!(spread >= 0) || !std::isfinite(spread)) throw Error("temperature must be 0 or more");
         math::Random  random(options.seed ? *options.seed : std::random_device{}(), 0);
-        const Tensor  voice = voice_of(given), ids = tokens.at("input_ids")->to_cpu(), lengths = tokens.at("lengths")->to_cpu(), tails = tokens.at("frames_after_eos")->to_cpu();
+        const Voice   voice = voice_of(given);
+        const Tensor  ids = tokens.at("input_ids")->to_cpu(), lengths = tokens.at("lengths")->to_cpu(), tails = tokens.at("frames_after_eos")->to_cpu();
         Audio         out{ {}, sampling_rate_ };
         const int64_t * at = ids.as<int64_t>();
         for (size_t i = 0; i < lengths.count(); ++i) {
             const Ids part(at, at + lengths.as<int64_t>()[i]);
             at += part.size();
-            const Audio audio = speak(part, voice, static_cast<size_t>(tails.as<int64_t>()[i]), options, static_cast<float>(std::sqrt(spread)), random);
+            Audio audio = speak(part, voice, static_cast<size_t>(tails.as<int64_t>()[i]), options, static_cast<float>(std::sqrt(spread)), random);
+            const size_t fade = std::min(fade_in_, audio.samples.size()); // the codec begins with a click
+            for (size_t k = 0; k < fade && fade_in_ > 1; ++k) audio.samples[k] *= static_cast<float>(k) / static_cast<float>(fade_in_ - 1);
             out.samples.insert(out.samples.end(), audio.samples.begin(), audio.samples.end());
         }
         return out;
     }
 
+    int speaker_sampling_rate() const override { return with_numbers_ ? 0 : sampling_rate_; }
+
+    ValueMap encode_speaker(const Audio & audio) override {
+        if (!graphs_->has("encoder")) throw Error("the model has no graph 'mimi_encoder', so it cannot speak like a recording");
+        if (!frame_size_) throw Error("processor_config.json does not say how long a frame is");
+        std::vector<float> samples = end_on_pause_ ? with_pause(audio.samples) : audio.samples;
+        samples.resize((samples.size() + frame_size_ - 1) / frame_size_ * frame_size_);
+        const Shape shape{ 1, 1, static_cast<int64_t>(samples.size()) };
+        return { { kLatents, graphs_->run("encoder", { { "input_values", make_value(Tensor::from(DType::f32, shape, samples)) } }, { kLatents }).at(kLatents) } };
+    }
+
 private:
+    struct Voice {
+        Tensor   latents;
+        ValueMap cache; // or what the decoder knows after it
+        size_t   past = 0;
+    };
+
+    static constexpr const char * kLatents = "audio_prompt_latents";
     static constexpr const char * kPast = "past_key_values.";
+    static constexpr const char * kPastLatents = "past_key_values.audio_latents";
     static constexpr size_t       kLongest = 50; // tokens of a part, unless one clause has more
 
-    Audio speak(const Ids & text, const Tensor & voice, size_t tail, const GenerationOptions & options, float deviation, math::Random & random) const {
+    static std::shared_ptr<Model> open(ModelContext & context) {
+        std::map<std::string, std::string> graphs{ { "decoder", "model" }, { "codec", "mimi_decoder" } };
+        if (context.has_graph("mimi_encoder")) graphs["encoder"] = "mimi_encoder";
+        return context.model(graphs);
+    }
+
+    static double number(const nlohmann::json & config, const char * key, double otherwise) {
+        const auto it = config.find(key);
+        return it != config.end() && it->is_number() ? std::max(it->get<double>(), 0.0) : otherwise;
+    }
+
+    // Without the silence at the end, and then a pause: the speech begins with what the voice ended with
+    std::vector<float> with_pause(std::vector<float> samples) const {
+        std::vector<double> levels;
+        for (size_t at = 0; window_ && at + window_ <= samples.size(); at += window_) {
+            double sum = 0;
+            for (size_t i = at; i < at + window_; ++i) sum += static_cast<double>(samples[i]) * samples[i];
+            levels.push_back(20 * std::log10(std::sqrt(sum / static_cast<double>(window_)) + 1e-12));
+        }
+        if (levels.empty()) return samples;
+        const double floor = *std::max_element(levels.begin(), levels.end()) - silence_;
+        while (levels.size() > 1 && !(levels.back() > floor)) levels.pop_back();
+        samples.resize(levels.size() * window_);
+        const size_t fade = std::min(fade_out_, samples.size());
+        for (size_t i = 0; i < fade; ++i) samples[samples.size() - fade + i] *= fade > 1 ? 1 - static_cast<float>(i) / static_cast<float>(fade - 1) : 1;
+        samples.resize(samples.size() + pause_);
+        return samples;
+    }
+
+    Audio speak(const Ids & text, const Voice & voice, size_t tail, const GenerationOptions & options, float deviation, math::Random & random) const {
         const auto   block  = static_cast<size_t>(block_);
-        const size_t prompt = text.size() + static_cast<size_t>(voice.shape()[1]);
+        const auto   heard  = static_cast<size_t>(voice.latents.shape()[1]);
+        const size_t prompt = text.size() + heard + (heard && has_mark_ ? 1 : 0);
         size_t       limit  = static_cast<size_t>(std::ceil((static_cast<double>(text.size()) / 3 + 2) * frame_rate_));
         if (options.max_new_tokens) limit = *options.max_new_tokens;
-        else if (options.max_length) limit = *options.max_length > prompt + 1 ? *options.max_length - prompt - 1 : 0;
+        else if (options.max_length) limit = *options.max_length > voice.past + prompt + 1 ? *options.max_length - voice.past - prompt - 1 : 0;
         if (!limit) throw Error("max_new_tokens or max_length leaves no room for the speech");
 
         ValueMap values = empty_;
         values["input_ids"]            = make_value(to_integers(DType::i64, { 1, static_cast<int64_t>(text.size()) }, text));
-        values["audio_prompt_latents"] = make_value(voice);
-        size_t   past = 0, frames = 0, end = limit;
+        values[kLatents]               = make_value(voice.latents);
+        for (const auto & [name, value] : voice.cache) values[name] = value;
+        size_t   past = voice.past, frames = 0, end = limit;
         bool     ended = false;
         ValuePtr latents;
         while (frames < end) {
@@ -130,14 +196,46 @@ private:
             frames += block;
             if (frames == block) { // the prompt is in the cache now
                 values["input_ids"]            = make_value(Tensor(DType::i64, { 1, 0 }));
-                values["audio_prompt_latents"] = make_value(Tensor(DType::f32, { 1, 0, voice_size_ }));
+                values[kLatents]               = make_value(Tensor(DType::f32, { 1, 0, voice_size_ }));
             }
         }
         const auto count = static_cast<int64_t>(std::min(frames, end));
         return to_audio(*graphs_->run("codec", { { "audio_latents", latents }, { "num_frames", make_value(to_integers(DType::i64, { 1 }, { count })) } }, { "audio_values" }).at("audio_values"), sampling_rate_);
     }
 
-    Tensor voice_of(const TextToAudio::Options & options) const { // the files have all frames of a dimension, and then those of the next one
+    Voice voice_of(const TextToAudio::Options & options) {
+        if (options.prepared_speaker) return voice_of(*options.prepared_speaker);
+        if (with_numbers_) return { numbers_of(options), {} };
+        if (!options.speaker_audio || options.speaker_audio->samples.empty()) throw Error("the model needs a voice: set speaker_audio or prepared_speaker");
+        const Audio & audio = *options.speaker_audio;
+        if (audio.sampling_rate != sampling_rate_) throw Error("speaker_audio must have " + std::to_string(sampling_rate_) + " samples per second, not " + std::to_string(audio.sampling_rate));
+        return { encode_speaker(audio).at(kLatents)->to_cpu(), {} };
+    }
+
+    Voice voice_of(const Speaker & speaker) const {
+        const auto & values  = speaker.values();
+        const auto   latents = values.find(kLatents);
+        if (latents != values.end()) {
+            const Shape & shape = latents->second.shape();
+            if (latents->second.dtype() != DType::f32 || shape.size() != 3 || shape[0] != 1 || shape[1] < 1 || shape[2] != voice_size_) throw Error("the speaker is not for this model");
+            return { latents->second, {} };
+        }
+        Voice voice{ Tensor(DType::f32, { 1, 0, voice_size_ }), {} };
+        for (const auto & [input, empty] : empty_) { // past_key_values.0.key is layers.0.keys in the files of transformers
+            if (input == kPastLatents) continue;
+            const auto it = values.find("layers." + input.substr(std::string(kPast).size()) + "s");
+            if (it == values.end()) throw Error("the speaker is not for this model: it has neither '" + std::string(kLatents) + "' nor the cache of all layers");
+            Shape shape = it->second.shape();
+            if (shape.size() != 4 || shape[2] < 1 || (voice.past && voice.past != static_cast<size_t>(shape[2]))) throw Error("the speaker is not for this model");
+            voice.past = static_cast<size_t>(shape[2]);
+            shape[2]   = 0;
+            if (shape != empty->shape() || it->second.dtype() != empty->dtype()) throw Error("the speaker is for a model of another size or dtype");
+            voice.cache[input] = make_value(it->second);
+        }
+        return voice;
+    }
+
+    Tensor numbers_of(const TextToAudio::Options & options) const { // the files have all frames of a dimension, and then those of the next one
         const Tensor given  = speaker_embeddings(options, { 1, voice_size_, -1 })->to_cpu();
         const auto   size   = static_cast<size_t>(voice_size_), frames = given.count() / size;
         Tensor       out    = Tensor::uninitialized(DType::f32, { 1, static_cast<int64_t>(frames), voice_size_ });
@@ -166,7 +264,7 @@ private:
 
     // At the ends of sentences, those that are too long at the ends of clauses, with as many in a part as fit
     std::vector<std::string> split(std::string text) const {
-        for (const char * marker : { "<|audio_prompt|>", "<|audio_bos|>", "<|audio_latent|>" }) text = replace_text(std::move(text), marker, "");
+        for (const char * marker : { "<|audio_prompt_bos|>", "<|audio_prompt|>", "<|audio_bos|>", "<|audio_latent|>" }) text = replace_text(std::move(text), marker, "");
         text = trim(text);
         if (text.empty()) throw Error("there is no text to speak");
         const auto is_decimal = [&](const Ids & ids, size_t i) { // "3.5"
@@ -212,19 +310,21 @@ private:
     GenerationOptions                defaults_;
     ValueMap                         empty_; // the cache at the beginning
     std::set<int64_t>                sentence_ends_, clause_ends_;
-    double                           frame_rate_, threshold_;
+    double                           frame_rate_, threshold_, silence_;
     int64_t                          voice_size_, latent_size_, block_ = 0;
     size_t                           first_end_, few_words_, tail_, tail_few_words_;
+    size_t                           fade_in_, fade_out_, pause_, window_, frame_size_; // samples
+    bool                             with_numbers_, has_mark_, end_on_pause_;
     int                              sampling_rate_;
 };
 
 } // namespace
 
-TFCPP_REGISTER(gradium_phonon_tts) {
+TFCPP_REGISTER(pocket_tts) {
     registry.add<TextToAudioModel>({
-        "gradium_phonon_tts",
-        [](const ModelContext & c) { return c.has_type({ "gradium_phonon_tts" }) && c.has_graph("mimi_decoder"); },
-        [](ModelContext & c) { return std::make_unique<GradiumPhononTTS>(c); },
+        "pocket_tts",
+        [](const ModelContext & c) { return c.has_type({ "pocket_tts", "gradium_phonon_tts" }) && c.has_graph("mimi_decoder"); },
+        [](ModelContext & c) { return std::make_unique<PocketTTS>(c); },
     });
 }
 

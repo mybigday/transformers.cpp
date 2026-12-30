@@ -556,6 +556,74 @@ void test_phonon() { // four frames at a time; each has the number of its place 
     CHECK(texts.size() == 2 && texts[0].size() == 31 && texts[1].size() == 30);
 }
 
+void test_pocket_tts() { // like Phonon, with one frame at a time, and voices made of a recording
+    Repo repo;
+    repo.file("config.json", { { "model_type", "pocket_tts" }, { "latent_dim", 1 }, { "frame_rate", 3 }, { "audio_prompt_bos_token_id", 9 } });
+    repo.file("generation_config.json", { { "eos_threshold", -4.0 } });
+    repo.file("processor_config.json", { { "short_text_max_words", 0 }, { "frames_after_eos", 1 }, { "fade_in_duration", 0.3 },
+                                         { "feature_extractor", { { "sampling_rate", 10 }, { "pad_to_multiple_of", 4 }, { "analysis_frame_duration", 0.2 }, { "fade_out_duration", 0.2 }, { "pause_duration", 0.1 }, { "silence_floor_db", 20 } } } });
+    repo.file("tokenizer.json", { { "added_tokens", json::array() }, { "pre_tokenizer", { { "type", "Split" }, { "pattern", { { "Regex", "\\S" } } }, { "behavior", "Isolated" } } }, { "decoder", { { "type", "Fuse" } } },
+                                  { "model", { { "type", "WordLevel" }, { "unk_token", "?" }, { "vocab", { { "?", 0 }, { "a", 1 } } } } } });
+    repo.file("tokenizer_config.json", json::object());
+    using Wave = std::vector<float>;
+    Wave    voice, heard;
+    int64_t past = -1; // of the first call
+    repo.graph("model", { { info("input_ids", DType::i64, { 1, -1 }), info("audio_prompt_latents", DType::f32, { 1, -1, 1 }), info("attention_mask", DType::i64, { 1, -1 }), info("position_ids", DType::i64, { 1, -1 }),
+                            info("past_key_values.audio_latents", DType::f32, { 1, -1, 1 }), info("noise", DType::f32, { 1, 1, 1 }), info("past_key_values.0.key", DType::f32, { 1, 1, -1, 1 }), info("past_key_values.0.value", DType::f32, { 1, 1, -1, 1 }) },
+                          { info("audio_latents", DType::f32, { 1, -1, 1 }), info("eos_logits", DType::f32, { 1, 1 }), info("present.audio_latents", DType::f32, { 1, -1, 1 }), info("present.0.key", DType::f32, { 1, 1, -1, 1 }), info("present.0.value", DType::f32, { 1, 1, -1, 1 }) }, [&](const ValueMap & in) {
+        const Tensor  speaker = in.at("audio_prompt_latents")->to_cpu(), places = in.at("position_ids")->to_cpu();
+        const int64_t before = in.at("past_key_values.audio_latents")->shape()[1], known = in.at("past_key_values.0.key")->shape()[2], frames = speaker.shape()[1];
+        const int64_t now = in.at("input_ids")->shape()[1] + frames + (frames ? 1 : 0) + 1; // with the mark before a voice
+        CHECK(places.shape()[1] == now && places.as<int64_t>()[0] == known && in.at("attention_mask")->shape()[1] == known + now && in.at("past_key_values.0.value")->shape()[2] == known);
+        if (!before) {
+            past = known;
+            voice.assign(speaker.as<float>(), speaker.as<float>() + speaker.count());
+        }
+        const auto all = floats({ 1, before + 1, 1 }, Wave(static_cast<size_t>(before + 1), 1));
+        const auto kv  = make_value(Tensor(DType::f32, { 1, 1, known + now, 1 }));
+        return ValueMap{ { "audio_latents", all }, { "present.audio_latents", all }, { "eos_logits", floats({ 1, 1 }, { before == 2 ? 0.0f : -5.0f }) }, { "present.0.key", kv }, { "present.0.value", kv } };
+    } });
+    repo.graph("mimi_decoder", { { info("audio_latents", DType::f32, { 1, -1, 1 }), info("num_frames", DType::i64, { 1 }) }, { info("audio_values", DType::f32, { 1, 1, -1 }) }, [](const ValueMap & in) {
+        const Tensor all = in.at("audio_latents")->to_cpu();
+        return ValueMap{ { "audio_values", floats({ 1, 1, all.shape()[1] }, Wave(all.as<float>(), all.as<float>() + all.count())) } };
+    } });
+    repo.graph("mimi_encoder", { { info("input_values", DType::f32, { 1, 1, -1 }) }, { info("audio_prompt_latents", DType::f32, { 1, -1, 1 }) }, [&](const ValueMap & in) {
+        const Tensor all = in.at("input_values")->to_cpu();
+        heard.assign(all.as<float>(), all.as<float>() + all.count());
+        return ValueMap{ { "audio_prompt_latents", floats({ 1, all.shape()[2] / 4, 1 }, Wave(all.count() / 4, 7)) } };
+    } });
+    const auto cache = [&](const char * name, Shape shape, const char * second = "layers.0.values") {
+        const Tensor part(DType::f32, std::move(shape));
+        write(repo.tmp.path / "voices" / name, Speaker("", { { "layers.0.keys", part }, { second, part } }).bytes());
+    };
+    std::filesystem::create_directories(repo.tmp.path / "voices");
+    cache("amy.safetensors", { 1, 1, 6, 1 });
+    cache("large.safetensors", { 1, 2, 6, 1 });
+    cache("half.safetensors", { 1, 1, 6, 1 }, "x");
+    const auto           speak = pipeline<TextToAudio>(repo.tmp.path, repo.backend);
+    const Voices         voices(*open_model(repo.tmp.path));
+    TextToAudio::Options options;
+    CHECK(speak->speaker_sampling_rate() == 10);
+    CHECK_ERROR(speak->run("a", options), "set speaker_audio");
+    const Wave out{ 0, 0.5f, 1, 1 }; // with the beginning faded in, and one frame after the end
+    voices.choose("amy", options);
+    CHECK(speak->run("a a", options).samples == out && past == 6 && voice.empty());
+    voices.choose("large", options);
+    CHECK_ERROR(speak->run("a", options), "another size");
+    voices.choose("half", options);
+    CHECK_ERROR(speak->run("a", options), "not for this model");
+    // The silence at the end goes, the last window fades out, and a pause and whole frames follow
+    options.prepared_speaker.reset();
+    options.speaker_audio = Audio{ { 1, 1, 1, 1, 0.01f, 0.01f, 0 }, 10 };
+    CHECK(speak->run("a", options).samples == out && past == 0 && heard == Wave({ 1, 1, 1, 0, 0, 0, 0, 0 }) && voice == Wave({ 7, 7 }));
+    const auto made = speak->create_speaker(*options.speaker_audio);
+    options.speaker_audio.reset();
+    made->save(repo.tmp.path / "made.speaker");
+    options.prepared_speaker = Speaker::load(repo.tmp.path / "made.speaker");
+    heard.clear();
+    CHECK(speak->run("a", options).samples == out && heard.empty() && voice == Wave({ 7, 7 }));
+}
+
 void test_chinese_with_english() { // Bert-VITS2
     Repo repo;
     repo.file("config.json", { { "model_type", "bert_vits2" } });
@@ -655,6 +723,7 @@ int main() {
     test_chatterbox_multilingual();
     test_orpheus();
     test_phonon();
+    test_pocket_tts();
         test_chinese_with_english();
         test_decision();
     } catch (const std::exception & e) {

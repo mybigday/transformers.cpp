@@ -24,7 +24,8 @@ public:
 
     std::vector<Audio> run_all(const std::vector<std::string> & inputs, const Options & options) override {
         if (options.prepared_speaker && name_.empty()) throw Error("the model does not take prepared speakers");
-        if (options.prepared_speaker && options.prepared_speaker->model() != name_) throw Error("the speaker was made by another model, so this one cannot use it");
+        const std::string made_by = options.prepared_speaker ? options.prepared_speaker->model() : ""; // empty: a file that comes with the model
+        if (!made_by.empty() && made_by != name_) throw Error("the speaker was made by another model, so this one cannot use it");
         std::vector<Audio> out;
         for (const auto & text : inputs) out.push_back(model_->generate(model_->encode(*tokenizer_, text, options), options));
         return out;

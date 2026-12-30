@@ -13,6 +13,12 @@ namespace {
 
 constexpr const char * kFormat = "transformers.cpp speaker 1";
 
+std::map<std::string, Tensor> tensors_of(const BlobPtr & file) {
+    std::map<std::string, Tensor> out;
+    for (const auto & [name, place] : safetensors::contents(*file).places) out.emplace(name, safetensors::read(file, name, place));
+    return out;
+}
+
 [[noreturn]] void fail(const std::string & why) { throw Error("cannot load the speaker: " + why); }
 
 } // namespace
@@ -34,11 +40,10 @@ void Speaker::save(const std::filesystem::path & path) const {
 
 std::shared_ptr<const Speaker> Speaker::load(const BlobPtr & file) {
     try {
-        auto [metadata, places] = safetensors::contents(*file);
+        auto metadata = safetensors::contents(*file).metadata;
         if (metadata["format"] != kFormat) throw Error("the file is not one of Speaker::save(), or of another version");
-        std::map<std::string, Tensor> values;
-        for (const auto & [name, place] : places) values.emplace(name, safetensors::read(file, name, place));
-        return std::make_shared<Speaker>(metadata["model"], std::move(values));
+        if (metadata["model"].empty()) throw Error("it does not say which model it is for");
+        return std::make_shared<Speaker>(metadata["model"], tensors_of(file));
     } catch (const Error & e) {
         fail(e.what());
     }
@@ -46,7 +51,7 @@ std::shared_ptr<const Speaker> Speaker::load(const BlobPtr & file) {
 std::shared_ptr<const Speaker> Speaker::load(const std::filesystem::path & path) { return load(open_file(path)); }
 
 Voices::Voices(const ModelSource & model, const ModelSource * more) {
-    static const std::set<std::string> known{ ".bin", ".speaker", ".wav", ".mp3", ".flac", ".json" };
+    static const std::set<std::string> known{ ".bin", ".speaker", ".safetensors", ".wav", ".mp3", ".flac", ".json" };
     const auto                         add = [&](const ModelSource & source, const std::string & dir) {
         for (const auto & file : source.list()) {
             if (file.name.compare(0, dir.size(), dir) != 0 || file.name.find('/', dir.size()) != std::string::npos) continue;
@@ -83,6 +88,8 @@ void Voices::choose(const std::string & name, TextToAudio::Options & options, in
     options.speaker = nullptr;
     if (extension == ".speaker") {
         options.prepared_speaker = Speaker::load(file);
+    } else if (extension == ".safetensors") {
+        options.prepared_speaker = std::make_shared<Speaker>(std::string(), tensors_of(file));
     } else if (extension == ".bin") {
         options.speaker_embeddings.resize(static_cast<size_t>(file->size() / sizeof(float)));
         if (!options.speaker_embeddings.empty()) file->read(0, options.speaker_embeddings.data(), options.speaker_embeddings.size() * sizeof(float));

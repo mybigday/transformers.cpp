@@ -132,7 +132,7 @@ void test_attention() {
         return out;
     };
     std::mt19937 random(3);
-    for (const std::string name : { "growing", "combined", "single", "state", "static", "shared", "turned", "table", "sections", "uneven", "causal", "greater", "prefix", "late", "chosen" }) {
+    for (const std::string name : { "growing", "combined", "single", "state", "static", "shared", "turned", "table", "sections", "uneven", "causal", "greater", "prefix", "late", "chosen", "voice" }) {
         const auto        model = open_file(FIXTURES "/generation/" + name + ".onnx");
         const std::string good  = model->text();
         const auto        fused = onnx::fuse_attention(*model);
@@ -141,10 +141,10 @@ void test_attention() {
             CHECK(count(*fused, "Softmax") == 0 && count(*fused, "GroupQueryAttention") + count(*fused, "MultiHeadAttention") == count(good, "Softmax"));
             CHECK(count(*fused, "RotaryEmbedding") == (name == "turned" || name == "table" || name == "sections" ? 2u : 0u));
             CHECK(!onnx::fuse_attention(*blob_of(*fused)));
-            CHECK(told_causal(*fused) == (name == "causal" || name == "greater")); // the masks of the others show later tokens, or are not known
+            CHECK(told_causal(*fused) == (name == "causal" || name == "greater" || name == "voice")); // the masks of the others show later tokens, or are not known
             CHECK(unread(*fused) == 0); // ONNX Runtime prints a warning for each
         }
-        CHECK(onnx::fuse_attention(*model, nullptr, true).has_value() == (name == "causal" || name == "greater" || name == "combined")); // for providers that always hide them; the last has a cache of its own
+        CHECK(onnx::fuse_attention(*model, nullptr, true).has_value() == (name == "causal" || name == "greater" || name == "voice" || name == "combined")); // for providers that always hide them; the last has a cache of its own
         for (int i = 0; i < 500; ++i) {
             std::string bad = good.substr(0, i % 3 ? good.size() : random() % good.size());
             for (int k = 0; k < 3 && !bad.empty(); ++k) bad[random() % bad.size()] = static_cast<char>(random());
