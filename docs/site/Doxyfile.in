@@ -10,7 +10,7 @@ INPUT                  = README.md docs include/transformers
 FILE_PATTERNS          = *.md *.h
 USE_MDFILE_AS_MAINPAGE = README.md
 # Links to files that are not part of the website
-FILTER_PATTERNS        = "*.md=sed -E 's#\]\((\.\./)?((tests|bindings|third_party)/[^)]*|[A-Z_]+\.(md|txt))\)#](https://github.com/mybigday/transformers.cpp/blob/main/\2)#g'"
+FILTER_PATTERNS        = "*.md=sed -E 's#\]\((\.\./)?((tests|tools|bindings|third_party)/[^)]*|[A-Z_]+\.(md|txt))\)#](https://github.com/mybigday/transformers.cpp/blob/main/\2)#g'"
 STRIP_FROM_PATH        = "@ROOT@"
 STRIP_FROM_INC_PATH    = include
 
