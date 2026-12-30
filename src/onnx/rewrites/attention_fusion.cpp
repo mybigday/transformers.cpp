@@ -690,6 +690,9 @@ private:
             const auto it = scope.inputs.find(name);
             if (it != scope.inputs.end() && it->second.shape.size() == rank) tokens = name;
         }
+        // Not every new token has to come with the ids, as the voice for Pocket TTS does not, but each has a position.
+        const auto positions = scope.inputs.find("position_ids");
+        if (positions != scope.inputs.end() && positions->second.shape.size() == 2) tokens = "position_ids";
         if (pasts.empty() || mask == scope.inputs.end() || mask->second.shape.size() != 2 || tokens.empty()) return;
 
         const std::string prefix = "tfcpp/attention/cache/";

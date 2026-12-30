@@ -350,18 +350,20 @@ int main(int argc, char ** argv) {
         for (const char * name : { "growing", "causal", "combined", "shared", "told", "static", "scatter", "single", "state", "turned", "table", "sections", "uneven" }) check(name, fused);
     }
     // Masks that show some later tokens, or no padding: attention as one operator must see the same.
-    for (const std::string name : { "greater", "prefix", "late", "chosen" }) {
+    for (const std::string name : { "greater", "prefix", "late", "chosen", "voice" }) {
         SessionOptions plain;
         plain.fuse_operators = false;
         const auto a = backend->load(*source, name + ".onnx", plain), b = backend->load(*source, name + ".onnx");
         for (const int64_t past : { 0, 3 }) {
             ValueMap     in;
             std::mt19937 random(7);
-            const int64_t length = past ? 1 : 6;
-            Tensor        ids(DType::i64, { 1, length }), places(DType::i64, { 1, length }), mask(DType::i64, { 1, past + length });
-            for (int64_t i = 0; i < length; ++i) ids.as<int64_t>()[i] = static_cast<int64_t>(random() % 32), places.as<int64_t>()[i] = past + i;
+            const int64_t length = past ? 1 : 6, voice = name == "voice" && !past ? 2 : 0; // of the length, what does not come with the ids
+            Tensor        ids(DType::i64, { 1, length - voice }), places(DType::i64, { 1, length }), mask(DType::i64, { 1, past + length });
+            for (int64_t i = 0; i < length; ++i) places.as<int64_t>()[i] = past + i;
+            for (size_t i = 0; i < ids.count(); ++i) ids.as<int64_t>()[i] = static_cast<int64_t>(random() % 32);
             std::fill_n(mask.as<int64_t>(), past + length, 1);
             in = { { "input_ids", make_value(ids) }, { "position_ids", make_value(places) }, { "attention_mask", make_value(mask) } };
+            if (name == "voice") in["voice"] = make_value(Tensor(DType::f32, { 1, voice, 16 }));
             for (const char * kind : { "key", "value" }) {
                 Tensor x(DType::f32, { 1, 2, past, 8 });
                 for (size_t i = 0; i < x.count(); ++i) x.as<float>()[i] = static_cast<float>(random() % 100) / 100;

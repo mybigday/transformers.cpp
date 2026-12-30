@@ -19,6 +19,7 @@ And with other logits:
   prefix.onnx     causal.onnx, but the first two tokens see each other
   late.onnx       causal.onnx, but a token of the prompt sees the one after it
   chosen.onnx     greater.onnx, but made with Where, and the first two tokens see each other
+  voice.onnx      greater.onnx with vectors before the tokens, so there are more positions than ids, as in Pocket TTS
   uneven.onnx     table.onnx, but both halves of the table are not the same, so it is no rotary embedding
 """
 import os
@@ -85,14 +86,14 @@ def turn(g, kind, x, positions, total):
     return g("Concat", x, rest, axis=-1) if part else x
 
 
-MASKS = ("causal", "greater", "prefix", "late", "chosen")
+MASKS = ("causal", "greater", "prefix", "late", "chosen", "voice")
 
 
 def added_mask(g, kind, ids, mask, x, k):
     """What is added to the scores: 0 where a token sees another"""
     lowest = float(np.finfo(np.float32).min)
     size = lambda t, axis: g("Gather", g("Shape", t), axis)
-    past, length, total = size("past_key_values.0.key", 2), size(ids, 1), size(mask, 1)
+    past, length, total = size("past_key_values.0.key", 2), size(x if kind == "voice" else ids, 1), size(mask, 1)
     columns = g("Range", 0, total, 1)
     rows = g("Reshape", g("Range", past, g("Add", past, length), 1), [-1, 1])
     if kind in ("prefix", "chosen"):
@@ -100,7 +101,7 @@ def added_mask(g, kind, ids, mask, x, k):
     after = g("Greater", columns, rows)
     if kind == "chosen":
         return g("Unsqueeze", g("Where", after, lowest, 0.0), [0, 1])
-    if kind == "greater":
+    if kind in ("greater", "voice"):
         return g("Mul", g("Unsqueeze", g("Unsqueeze", g("Cast", after, to=T.FLOAT), [0]), [1]), -1e4)
     square = g("ConstantOfShape", g("Concat", g("Unsqueeze", length, [0]), g("Unsqueeze", total, [0]), axis=0), value=nh.from_array(np.array([lowest], np.float32)))
     square = g("Mul", g("Trilu", square, 2 if kind == "late" else 1, upper=1) if kind != "prefix" else square, g("Cast", after, to=T.FLOAT))
@@ -131,8 +132,14 @@ def decoder(kind):
         x = g("Add", g("Gather", "tokens", ids), g("Gather", "places", g.input("position_ids", ["batch_size", count])))
     else:
         mask = g.input("attention_mask", ["batch_size", ROOM if kind == "scatter" else "total_sequence_length"])
+        if kind == "voice":
+            before = g.input("voice", ["batch_size", "voice_length", WIDTH], T.FLOAT)
+            count = "all_length"
         positions = g.input("position_ids", ["batch_size", count])
-        x = g("Add", g("Gather", "tokens", ids), g("Gather", "places", positions))
+        x = g("Gather", "tokens", ids)
+        if kind == "voice":
+            x = g("Concat", before, x, axis=1)
+        x = g("Add", x, g("Gather", "places", positions))
     q, k, v = (g("MatMul", x, w) for w in ("wq", "wk", "wv"))
 
     if kind == "shared":
@@ -149,7 +156,7 @@ def decoder(kind):
         y = g("MultiHeadAttention", q, k, v, "", "", "", *past, g.input("past_sequence_length", [1], T.INT32), domain="com.microsoft", out=["y", *present], num_heads=HEADS, unidirectional=1)[0]
     else:
         q, k, v = (g("Transpose", g("Reshape", t, [0, 0, HEADS, SIZE]), perm=[0, 2, 1, 3]) for t in (q, k, v))
-        length = g("Gather", g("Shape", ids), 1)
+        length = g("Gather", g("Shape", x if kind == "voice" else ids), 1)
         if static:
             shape = [batch, HEADS, ROOM, SIZE]
             past = [g.input(f"past_key_values.0.{n}", shape, T.FLOAT) for n in ("key", "value")]
