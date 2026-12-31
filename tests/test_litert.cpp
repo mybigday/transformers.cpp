@@ -75,19 +75,19 @@ void test_decoder(const std::shared_ptr<Backend> & backend, const ModelSourcePtr
     // In every way that a text can be cut into signatures, with and without padding.
     for (const size_t n : { 1, 2, 5, 17, 23 }) {
         for (size_t before = 0; before < n; ++before) {
-            DecoderCache cache;
+            AutoCache cache;
             if (before) decoder.begin(cache, { Ids(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(before)) }, kLength);
             same(decoder.begin(cache, { Ids(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(n)) }, kLength), logits(n));
             CHECK(cache.length() == n);
         }
     }
     // Up to the last place: padding must not be written past it.
-    DecoderCache cache;
+    AutoCache cache;
     Ids          full;
     while (full.size() < kLength) full.push_back(static_cast<int64_t>(full.size() % 24));
     const Tensor        whole = decoder.begin(cache, { full }, kLength);
     const std::vector<float> at_once(whole.as<float>(), whole.as<float>() + whole.count());
-    DecoderCache        other;
+    AutoCache        other;
     Tensor              last = decoder.begin(other, { { full[0] } }, kLength);
     for (size_t i = 1; i < kLength; ++i) last = decoder.step(other, { full[i] });
     same(last, at_once);
@@ -114,7 +114,7 @@ void test_growth(const std::shared_ptr<Backend> & backend, const ModelSourcePtr 
     for (size_t i = 0; i < kMost; ++i) all.push_back(static_cast<int64_t>(i * i % 23));
     const auto part = [&](size_t n) { return std::vector<Ids>{ Ids(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(n)) }; };
 
-    DecoderCache steps; // one by one, with the lengths that it comes by
+    AutoCache steps; // one by one, with the lengths that it comes by
     std::map<size_t, std::vector<float>> expected;
     const Tensor first = decoder.begin(steps, part(1), kMost);
     CHECK(first.count() == 24);
@@ -123,18 +123,24 @@ void test_growth(const std::shared_ptr<Backend> & backend, const ModelSourcePtr 
         if (n == 500 || n == 513 || n == 700 || n == 1025 || n == kMost) expected[n].assign(logits.as<float>(), logits.as<float>() + logits.count());
     }
     CHECK_ERROR(decoder.step(steps, { 1 }), "cache is full");
-    DecoderCache turns; // and as the turns of a chat, next to a short one that shares the model
+    AutoCache turns; // and as the turns of a chat, next to a short one that shares the model
     for (const auto & [n, logits] : expected) {
         same(decoder.begin(turns, part(n), n), logits);
-        DecoderCache once;
+        AutoCache once;
         same(decoder.begin(once, part(n), n), logits);
-        DecoderCache small;
+        AutoCache small;
         same(decoder.begin(small, part(500), 500), expected.at(500));
     }
     same(decoder.begin(turns, part(700), 700), expected.at(700)); // back to a shorter one
+    StaticCache fixed(700), more(kMost + 1); // has its length from the start, and does not grow
+    same(decoder.begin(fixed, part(500), 500), expected.at(500));
+    same(decoder.begin(fixed, part(700), 700), expected.at(700));
+    CHECK(fixed.reused() == 500 && decoder.max_length(fixed) == 700);
+    CHECK_ERROR(decoder.begin(fixed, part(701), 701), "room for only 700");
+    CHECK_ERROR(decoder.begin(more, part(1), 1), "takes only");
     const auto path = std::filesystem::temp_directory_path() / "tfcpp_test_litert_cache.safetensors";
     turns.save(path);
-    const auto loaded = DecoderCache::load(path);
+    const auto loaded = AutoCache::load(path);
     same(decoder.begin(*loaded, part(1025), 1025), expected.at(1025));
     CHECK(loaded->reused() == 700);
     std::filesystem::remove(path);

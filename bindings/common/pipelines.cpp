@@ -5,6 +5,7 @@
 #include "transformers/voices.h"
 
 #include <algorithm>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -14,15 +15,9 @@ namespace {
 
 using json = nlohmann::json;
 
-// What a pipeline keeps from one call to the next
-struct Kept {
-    std::shared_ptr<DecoderCache> cache;
-};
-
 // What the JSON of one call can refer to
 struct Call {
     Objects & objects;
-    Kept &    kept;
     int       sampling_rate; // of the model, for files
 
     const Voices * voices       = nullptr; // for text to audio
@@ -179,10 +174,6 @@ void options_of(const json & j, const Call & call, TextGeneration::Options & o) 
     set(j, "stop_strings", o.stop_strings);
     set(j, "response_template", o.response_template);
     if (const int callback = j.value("on_text", 0)) o.on_token = [callback, &objects = call.objects](const TextGeneration::Token & t) { return t.text.empty() || objects.on_text(callback, t.input, t.text); };
-    if (j.value("reuse_cache", false)) {
-        if (!call.kept.cache) call.kept.cache = std::make_shared<DecoderCache>();
-        o.cache = call.kept.cache;
-    }
 }
 void options_of(const json & j, const Call & call, AnyToAny::Options & o) {
     options_of(j, call, static_cast<TextGeneration::Options &>(o));
@@ -228,7 +219,7 @@ void options_of(const json & j, const Call &, AudioClassification::Options & o) 
 void options_of(const json & j, const Call & call, TextToAudio::Options & o) {
     static_cast<GenerationOptions &>(o) = GenerationOptions::from_json(j);
     if (const auto it = j.find("speaker_embeddings"); it != j.end() && !it->is_null()) o.speaker_embeddings = read_data<float>(*it, call);
-    if (const auto it = j.find("speaker_audio"); it != j.end() && !it->is_null()) from(Ordered(*it), o.speaker_audio.emplace(), Call{ call.objects, call.kept, call.speaker_rate ? call.speaker_rate : call.sampling_rate });
+    if (const auto it = j.find("speaker_audio"); it != j.end() && !it->is_null()) from(Ordered(*it), o.speaker_audio.emplace(), Call{ call.objects, call.speaker_rate ? call.speaker_rate : call.sampling_rate });
     if (const auto it = j.find("speaker"); it != j.end() && !it->is_null()) {
         BlobPtr file;
         if (it->contains("$data")) file = call.objects.read(*it);
@@ -341,12 +332,15 @@ template <class T> json to_json(const std::vector<T> & list, Objects & objects) 
 
 // ---- tasks
 
+template <class Task> constexpr bool has_cache = std::is_base_of_v<TextGeneration::Options, typename Task::Options>;
+
 template <class Task> class PipelineOf final : public AnyPipeline {
 public:
     PipelineOf(ModelSourcePtr model, std::shared_ptr<Backend> backend, const LoadOptions & options) : sampling_rate_(sampling_rate_of(*model)), voices_(voices_of(*model)), pipeline_(pipeline<Task>(std::move(model), std::move(backend), options)) {}
 
-    Ordered run(const Ordered & inputs, const json & given, Objects & objects) override {
-        Call call{ objects, kept_, sampling_rate_ };
+    Ordered run(const Ordered & inputs, const json & given, Objects & objects, HeldCache * cache) override {
+        if (cache && !has_cache<Task>) throw Error(std::string(Task::name) + " does not take a cache");
+        Call call{ objects, sampling_rate_ };
         if constexpr (std::is_same_v<Task, TextToAudio>) {
             call.voices       = &voices_;
             call.speaker_rate = pipeline_->speaker_sampling_rate();
@@ -358,6 +352,10 @@ public:
         for (const auto & input : inputs) in.push_back(input_of<typename Task::Input>(input, call));
         typename Task::Options options;
         options_of(given, call, options);
+        std::optional<HeldCache::Use> use;
+        if constexpr (has_cache<Task>) {
+            if (cache) options.cache = use.emplace(*cache).cache();
+        }
         const auto results = pipeline_->run_batch(in, options);
         Ordered    out     = Ordered::array();
         for (size_t i = 0; i < results.size(); ++i) {
@@ -384,7 +382,7 @@ private:
         Ordered out = Ordered::array();
         for (const auto & recording : recordings) {
             Audio audio;
-            from(recording, audio, Call{ call.objects, call.kept, call.speaker_rate ? call.speaker_rate : call.sampling_rate });
+            from(recording, audio, Call{ call.objects, call.speaker_rate ? call.speaker_rate : call.sampling_rate });
             const auto speaker = pipeline_->create_speaker(audio);
             const auto bytes   = speaker->bytes();
             if (!path.empty()) speaker->save(std::filesystem::u8path(path));
@@ -396,7 +394,6 @@ private:
     int                             sampling_rate_;
     Voices                          voices_;
     std::unique_ptr<Pipeline<Task>> pipeline_;
-    Kept                            kept_;
 };
 
 using Factory = std::unique_ptr<AnyPipeline> (*)(ModelSourcePtr, std::shared_ptr<Backend>, const LoadOptions &);
@@ -406,6 +403,35 @@ template <class... Tasks> std::map<std::string, Factory> tasks() {
 }
 
 } // namespace
+
+HeldCache::HeldCache(const json & options, BlobPtr file) {
+    const std::string kind = options.value("implementation", "auto");
+    const size_t      most = options.value("max_cache_len", size_t(0));
+    if (kind == "auto") cache_ = file ? AutoCache::load(std::move(file)) : std::make_shared<AutoCache>();
+    else if (kind == "dynamic") cache_ = file ? DynamicCache::load(std::move(file)) : std::make_shared<DynamicCache>();
+    else if (kind == "static") cache_ = file ? StaticCache::load(std::move(file), most) : std::make_shared<StaticCache>(most);
+    else throw Error("unknown cache '" + kind + "'");
+    look();
+}
+void HeldCache::look() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    info_ = { { "implementation", cache_->implementation() }, { "length", cache_->length() }, { "reused", cache_->reused() } };
+}
+json HeldCache::info() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return info_;
+}
+void        HeldCache::save(const std::filesystem::path & path) { Use(*this).cache()->save(path); }
+std::string HeldCache::bytes() { return Use(*this).cache()->bytes(); }
+void        HeldCache::clear() { Use(*this).cache()->clear(); }
+
+HeldCache::Use::Use(HeldCache & held) : held_(held) {
+    if (held_.busy_.exchange(true)) throw Error("the cache is in use by another call");
+}
+HeldCache::Use::~Use() {
+    held_.look();
+    held_.busy_ = false;
+}
 
 Image Objects::image_file(const Ordered &) { throw Error("this binding does not read image files: pass { data, width, height }"); }
 BlobPtr Objects::file(const Ordered &) { throw Error("this binding does not read files: pass the bytes"); }

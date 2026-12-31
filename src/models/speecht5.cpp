@@ -22,7 +22,7 @@ public:
         // As transformers: at most 20 frames for each letter
         const auto most = static_cast<size_t>(states->shape()[1] * 20 / reduction_);
 
-        DecoderCache::State state(graphs_, decoder_, layout_, 1, most);
+        Cache::State state(graphs_, decoder_, layout_, 1, most);
         state.run->input("speaker_embeddings", voice);
         state.run->input("encoder_hidden_states", states);
         state.run->input("encoder_attention_mask", encoded.at("encoder_attention_mask"));

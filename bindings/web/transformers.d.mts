@@ -22,7 +22,7 @@
  * ```
  * @module transformers
  */
-import type { ChatInput, Message, PipelineOf, Task } from '../common/tasks.js'
+import type { Cache, ChatInput, Message, PipelineOf, StaticCacheOptions, Task } from '../common/tasks.js'
 
 export type * from '../common/tasks.js'
 
@@ -55,6 +55,8 @@ export interface PipelineOptions extends SessionOptions {
   subfolder?: string
   /** The dtype of single graphs, by file name without the suffix */
   graph_dtypes?: Record<string, string>
+  /** Of LiteRT.js on the CPU. onnxruntime-web has `ort.env.wasm.numThreads` */
+  intra_op_threads?: number
   /** Other opened models that this one needs */
   parts?: Record<string, Model>
 }
@@ -128,6 +130,35 @@ export interface RuntimeOptions {
   build?: 'jspi' | 'asyncify'
   /** Where the .wasm file is */
   locateFile?: (file: string) => string
+}
+
+declare class BaseCache implements Cache {
+  readonly implementation: 'auto' | 'dynamic' | 'static'
+  readonly length: number
+  readonly reused: number
+  save(): Promise<Uint8Array>
+  clear(): Promise<void>
+  release(): Promise<void>
+}
+
+/** The kind of cache that fits the model. It works with every one. */
+export class AutoCache extends BaseCache {
+  constructor()
+  /** One that was saved, of any kind. The first call with it rejects when it is of another model. */
+  static load(file: Uint8Array): Promise<AutoCache>
+}
+/** Grows with the text. Not for graphs that have the length in them. */
+export class DynamicCache extends BaseCache {
+  constructor()
+  static load(file: Uint8Array): Promise<DynamicCache>
+}
+/**
+ * Has all its memory from the start, and ends the text when that is full. For graphs that have the length in them, such as those for NPUs,
+ * and for those that write to memory of any length.
+ */
+export class StaticCache extends BaseCache {
+  constructor(options?: StaticCacheOptions)
+  static load(file: Uint8Array, options?: StaticCacheOptions): Promise<StaticCache>
 }
 
 /** Loads the library. */

@@ -1,11 +1,14 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include "transformers/generation.h"
 #include "transformers/pipeline.h"
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -32,6 +35,39 @@ public:
     virtual Audio decode_audio(std::string_view file, int sampling_rate); ///< of a recording that comes with a model
 };
 
+/// A Cache that a program holds. A call that needs it while another one has it throws; info() can come from any thread at any time.
+class HeldCache {
+public:
+    /// { "implementation": "auto" | "dynamic" | "static", "max_cache_len" }, and the file of one that was saved, or null
+    explicit HeldCache(const nlohmann::json & options, BlobPtr file = nullptr);
+
+    nlohmann::json info() const; ///< { "implementation", "length", "reused" } after the last call
+    void           save(const std::filesystem::path & path);
+    std::string    bytes();
+    void           clear();
+
+    /// While it exists, no other call gets the cache.
+    class Use {
+    public:
+        explicit Use(HeldCache & held);
+        ~Use();
+        Use(const Use &)             = delete;
+        Use & operator=(const Use &) = delete;
+        const std::shared_ptr<Cache> & cache() const { return held_.cache_; }
+
+    private:
+        HeldCache & held_;
+    };
+
+private:
+    void look();
+
+    std::shared_ptr<Cache> cache_;
+    std::atomic<bool>      busy_{ false };
+    mutable std::mutex     mutex_; // of info_
+    nlohmann::json         info_;
+};
+
 class AnyPipeline {
 public:
     virtual ~AnyPipeline() = default;
@@ -39,7 +75,8 @@ public:
     /// `inputs` is a JSON array, and so is what it returns. Not to be called from several threads at once. With the option
     /// "create_speaker" of text to audio, the inputs are recordings, and each output is {"$data"}: a file for the option "speaker".
     /// "path" also writes it there.
-    virtual Ordered run(const Ordered & inputs, const nlohmann::json & options, Objects & objects) = 0;
+    /// `cache` is for tasks with chats, and one input; others throw.
+    virtual Ordered run(const Ordered & inputs, const nlohmann::json & options, Objects & objects, HeldCache * cache = nullptr) = 0;
 
     /// For voice activity detection; other tasks throw.
     virtual std::unique_ptr<VoiceActivityDetection::Stream> stream(int sampling_rate, const nlohmann::json & options);

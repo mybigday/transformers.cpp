@@ -8,6 +8,7 @@
 #include "nlohmann/json.hpp"
 #include "pipeline/speech/transcript.h"
 #include "pipeline/speech/join_parts.h"
+#include "transformers/decoder.h"
 #include "transformers/models.h"
 #include "utils/json.h"
 #include "utils/string.h"
@@ -590,6 +591,21 @@ void test_static_whisper(const fs::path & dir) {
     o.timestamps = Task::Timestamps::word;
     CHECK_ERROR(p->run(audio, o), "alignment_heads");
     o.timestamps = Task::Timestamps::none;
+
+    // The graph says that only a StaticCache works, also to those who choose one, and the numbers stay as they are.
+    const Decoder  decoder(std::make_shared<Model>(std::map<std::string, std::shared_ptr<Session>>{ { "decoder", std::make_shared<FakeSession>(graphs["decoder_model_merged"]) } }), json::object());
+    const auto     heard = make_value(Tensor::from<uint8_t>(DType::u8, { 1 }, { 7 }));
+    const ValueMap context{ { "k_cache_cross_0", heard }, { "v_cache_cross_0", heard } };
+    script = { 24, 26, 28, 29, 0, 1, 3, 23 };
+    GenerationOptions g;
+    g.eos_token_id   = { 23 };
+    g.max_new_tokens = 20;
+    DynamicCache grows;
+    CHECK_ERROR(generate(decoder, { { 24, 26, 28, 29 } }, g, nullptr, nullptr, &grows, context), "needs a StaticCache");
+    StaticCache  all, some(6), more(N + 1);
+    CHECK((generate(decoder, { { 24, 26, 28, 29 } }, g, nullptr, nullptr, &all, context).at(0).ids == std::vector<int64_t>{ 0, 1, 3 }));
+    CHECK((generate(decoder, { { 24, 26, 28, 29 } }, g, nullptr, nullptr, &some, context).at(0).ids == std::vector<int64_t>{ 0, 1 }));
+    CHECK_ERROR(generate(decoder, { { 24, 26, 28, 29 } }, g, nullptr, nullptr, &more, context), "takes only 8");
 
     // A cache that means something else as an input than as an output cannot be fed back.
     backend->graphs["decoder_model_merged"].outputs[1].quantization = cross;

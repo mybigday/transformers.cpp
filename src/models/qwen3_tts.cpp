@@ -103,7 +103,7 @@ public:
         generation::Sampler sampler(options, seed, 0), others(given.with_defaults(predictor_defaults_), seed, 1);
 
         const int64_t       size = prompt.shape()[2];
-        DecoderCache::State state(graphs_, talker_, talker_layout_, 1, length + limit);
+        Cache::State state(graphs_, talker_, talker_layout_, 1, length + limit);
         state.run->output("logits", Place::cpu);
         state.run->output("hidden_states", Place::cpu);
         ValuePtr next = make_value(prompt);
@@ -208,7 +208,7 @@ private:
 
     // All codes of a frame, in the vocabulary of all codebooks
     Ids predict(const float * hidden, int64_t size, int64_t code, generation::Sampler & sampler) const {
-        DecoderCache::State state(graphs_, predictor_, predictor_layout_, 1, codebooks_);
+        Cache::State state(graphs_, predictor_, predictor_layout_, 1, codebooks_);
         state.run->output("logits", Place::cpu);
         Ids    out{ code };
         Tensor begin = Tensor::uninitialized(DType::f32, { 1, 2, size });

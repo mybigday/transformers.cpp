@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include "transformers/source.h"
 #include "transformers/stop.h"
 
 #include <cstdint>
@@ -17,6 +18,9 @@
 namespace transformers {
 
 class Tokenizer;
+namespace generation {
+struct CacheLayout;
+}
 
 /// Changes the logits of the next token, for one sequence. To rule a token out, set it to -infinity.
 class LogitsProcessor {
@@ -106,24 +110,25 @@ struct GenerationOptions {
 /// What a model has computed for a text, so that a longer text with the same beginning need not start again: the
 /// next turn of a chat, for example. Give the same one to each call. It takes memory for as long as it exists, and
 /// must not be used by two calls at the same time. Like `past_key_values` of transformers.
-class DecoderCache {
+///
+/// The kinds are the classes below. The graph of a model decides which ones work, and a call throws when the kind is another one.
+class Cache {
 public:
-    explicit DecoderCache(bool reuse = true); ///< false: for one text only, so that nothing is done for the next
-    ~DecoderCache();
-    DecoderCache(const DecoderCache &)             = delete;
-    DecoderCache & operator=(const DecoderCache &) = delete;
+    virtual ~Cache();
+    Cache(const Cache &)             = delete;
+    Cache & operator=(const Cache &) = delete;
 
     size_t length() const; ///< in tokens
     size_t reused() const; ///< how many tokens of the last prompt it had already
     void   clear();        ///< frees the memory
 
+    /// "dynamic" or "static"; "auto" for an AutoCache before its first use
+    const char * implementation() const;
+
     /// Writes what was computed to a file, for a later run of the program: of a long text that many prompts begin with, for
     /// example. For the cache of one text without images or audio, in memory of the CPU. The text can be read from the file.
-    void save(const std::filesystem::path & path) const;
-
-    /// A cache from such a file. The next call that it is given to throws when that is not with the same model in the same dtype.
-    /// The file must not be modified until then.
-    static std::shared_ptr<DecoderCache> load(const std::filesystem::path & path);
+    void        save(const std::filesystem::path & path) const;
+    std::string bytes() const; ///< the same file in memory
 
     // For implementations of models
     struct State;
@@ -131,12 +136,51 @@ public:
     struct Saved;
     Features & features(); ///< of the images and audio in the prompt
 
+protected:
+    enum class Policy { automatic, dynamic, fixed };
+    Cache(Policy policy, size_t max_length, bool reuse = true);
+    void open(BlobPtr file); ///< takes over what was saved, at the first use
+
 private:
     friend class Decoder;
+    void   write(const std::function<void(size_t size)> & begin, const std::function<void(const void * data, size_t size)> & add) const;
+    size_t limit(const generation::CacheLayout & layout) const;
+
+    Policy                    policy_;
+    size_t                    max_length_; ///< 0: not set
     bool                      reuse_;
     std::unique_ptr<State>    state_;
     std::unique_ptr<Features> features_;
     std::unique_ptr<Saved>    saved_; ///< until the first use
+};
+
+/// The kind that fits the graph of the model. It works with every model.
+///
+/// load() is for a file of save(), of any kind. The next call that has the cache throws when that is not with the same model in the
+/// same dtype. The file must not be modified until then.
+class AutoCache final : public Cache {
+public:
+    explicit AutoCache(bool reuse = true) : Cache(Policy::automatic, 0, reuse) {} ///< false: for one text only, so that nothing is done for the next
+    static std::shared_ptr<AutoCache> load(const std::filesystem::path & path);
+    static std::shared_ptr<AutoCache> load(BlobPtr file);
+};
+
+/// Grows with the text. Not for graphs that have the length in them.
+class DynamicCache final : public Cache {
+public:
+    DynamicCache() : Cache(Policy::dynamic, 0) {}
+    static std::shared_ptr<DynamicCache> load(const std::filesystem::path & path);
+    static std::shared_ptr<DynamicCache> load(BlobPtr file);
+};
+
+/// Has all its memory from the start, and ends the text when that is full. For graphs that have the length in them, such as those for
+/// NPUs, and for those that write to memory of any length, as GroupQueryAttention does.
+class StaticCache final : public Cache {
+public:
+    /// In tokens. Graphs that have the length in them do not need it; with less, a text ends earlier.
+    explicit StaticCache(size_t max_cache_len = 0) : Cache(Policy::fixed, max_cache_len) {}
+    static std::shared_ptr<StaticCache> load(const std::filesystem::path & path, size_t max_cache_len = 0);
+    static std::shared_ptr<StaticCache> load(BlobPtr file, size_t max_cache_len = 0);
 };
 
 enum class FinishReason {

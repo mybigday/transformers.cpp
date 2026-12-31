@@ -12,7 +12,7 @@ public:
 
     explicit MultimodalModel(ModelContext & context);
 
-    Prompt                    encode(const ValueMap & inputs, DecoderCache * cache = nullptr) const override;
+    Prompt                    encode(const ValueMap & inputs, Cache * cache = nullptr) const override;
     const Decoder &           decoder() const override { return decoder_; }
     const GenerationOptions & defaults() const override { return defaults_; }
 

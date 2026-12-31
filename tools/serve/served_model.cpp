@@ -120,7 +120,7 @@ CachedChat & ServedModel::chat_for(const std::string & prompt) {
         }
     }
     if (!best && chats_.size() < std::max<size_t>(1, settings_.cached_chats)) {
-        chats_.push_back({ {}, std::make_shared<DecoderCache>(settings_.cached_chats > 0), 0, {} });
+        chats_.push_back({ {}, std::make_shared<AutoCache>(settings_.cached_chats > 0), 0, {} });
         best = &chats_.back();
     }
     if (!best) best = &*std::min_element(chats_.begin(), chats_.end(), [](const CachedChat & a, const CachedChat & b) { return a.used < b.used; });

@@ -188,21 +188,21 @@ void test_checkpoints() {
             return ValueMap{ { "logits", make_value(logits) }, { "present.0.key", make_value(keys) }, { "present_conv.0", make_value(state) } };
         } });
     const Decoder decoder(std::make_shared<Model>(std::map<std::string, std::shared_ptr<Session>>{ { "decoder", graph } }), json::object());
-    const auto    answer = [&](DecoderCache & cache, const std::vector<int64_t> & ids) {
+    const auto    answer = [&](Cache & cache, const std::vector<int64_t> & ids) {
         const Tensor out = decoder.begin(cache, { ids }, ids.size() + 4);
         return std::vector<float>(out.as<float>(), out.as<float>() + 2);
     };
 
     // Texts that begin like the last one, for different lengths, with tokens after each
     math::Random numbers(3, 0);
-    DecoderCache cache;
+    AutoCache cache;
     std::vector<int64_t> ids;
     size_t               reused = 0;
     for (int i = 0; i < 300; ++i) {
         ids.resize(static_cast<size_t>(numbers.uniform() * static_cast<double>(ids.size() + 1)));
         const size_t more = 1 + static_cast<size_t>(numbers.uniform() * 300);
         for (size_t k = 0; k < more; ++k) ids.push_back(static_cast<int64_t>(numbers.uniform() * 100));
-        DecoderCache fresh(false);
+        AutoCache fresh(false);
         CHECK(answer(cache, ids) == answer(fresh, ids) && cache.length() == ids.size());
         reused += cache.reused() > 0;
         for (int64_t token = 0; token < 3; ++token) {
@@ -213,7 +213,7 @@ void test_checkpoints() {
     CHECK(reused > 30);
 
     // The next turn of a chat whose template writes the last answer in another way
-    DecoderCache chat;
+    AutoCache chat;
     ids.assign(1000, 1);
     answer(chat, ids);
     decoder.step(chat, { 5 });
@@ -223,7 +223,7 @@ void test_checkpoints() {
     answer(chat, ids);
     CHECK(chat.reused() == 984 && tokens == 36);
     // Questions about one text: from the third on, only they run.
-    DecoderCache questions;
+    AutoCache questions;
     for (int64_t q = 0; q < 4; ++q) {
         ids.assign(500, 1);
         ids.insert(ids.end(), 100, 2 + q);
@@ -234,25 +234,25 @@ void test_checkpoints() {
     // From a file, with the places that it can go back to
     const auto path = std::filesystem::temp_directory_path() / ("tfcpp_test_cache_" + std::to_string(std::random_device{}()) + ".safetensors");
     questions.save(path);
-    const auto loaded = DecoderCache::load(path);
+    const auto loaded = AutoCache::load(path);
     CHECK(loaded->length() == 600);
     ids.assign(500, 1);
     ids.insert(ids.end(), 100, 9);
-    DecoderCache alone(false);
+    AutoCache alone(false);
     tokens = 0;
     CHECK(answer(*loaded, ids) == answer(alone, ids) && tokens == 700 && loaded->reused() == 500);
     loaded->save(path); // the file is free again after the first use, also on Windows
-    CHECK(DecoderCache::load(path)->length() == 600);
+    CHECK(AutoCache::load(path)->length() == 600);
     // Of another model
     const Decoder other(std::make_shared<Model>(std::map<std::string, std::shared_ptr<Session>>{ { "decoder", graph } }, "x"), json::object());
-    auto          wrong = DecoderCache::load(path);
+    auto          wrong = AutoCache::load(path);
     CHECK_ERROR(other.begin(*wrong, { ids }, ids.size()), "another model");
     CHECK_ERROR(wrong->save(path), "nothing new to save");
     wrong.reset(); // Windows does not let others write to a file that is mapped
     const std::string bytes = open_file(path)->text();
     const auto        load  = [&](const std::string & text) {
         std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
-        return DecoderCache::load(path);
+        return AutoCache::load(path);
     };
     CHECK_ERROR(load(""), "too short");
     CHECK_ERROR(load(std::string(100, 'x')), "not a safetensors file");
@@ -272,7 +272,7 @@ void test_checkpoints() {
     CHECK(refused > 300);
     std::filesystem::remove(path);
     // A text that nothing comes after runs at once.
-    DecoderCache once(false);
+    AutoCache once(false);
     runs = 0;
     ids.resize(500);
     answer(once, ids);

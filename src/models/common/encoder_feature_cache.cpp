@@ -12,8 +12,8 @@ namespace transformers {
 
 namespace {
 
-using Key   = DecoderCache::Features::Key;
-using Entry = DecoderCache::Features::Entry;
+using Key   = Cache::Features::Key;
+using Entry = Cache::Features::Entry;
 
 // The inputs of an encoder, and which part of each belongs to which thing
 class Things {
@@ -154,7 +154,7 @@ Tensor rows_of(const std::vector<Entry> & parts) {
 
 } // namespace
 
-Tensor encode_features(const std::shared_ptr<Model> & model, const std::string & graph, const char * name, const std::vector<ValueMap> & inputs, DecoderCache * cache) {
+Tensor encode_features(const std::shared_ptr<Model> & model, const std::string & graph, const char * name, const std::vector<ValueMap> & inputs, Cache * cache) {
     const auto run = [&](const ValueMap & values) { return without_masked(features_of(run_encoder(*model, graph, values), name), values); };
     std::vector<Entry> out;
     if (!cache) {

@@ -120,13 +120,41 @@ export interface TextOptions {
   on_text?: (text: string, input: number) => boolean | void
 }
 
+/**
+ * What a model has computed for a text. A later call whose text begins in the same way, such as the next turn of a chat, computes only what
+ * is new. It is of the class AutoCache, DynamicCache or StaticCache; the graph of the model decides which ones work. Calls at the same time
+ * cannot share one. Call `release()` when it is not needed any more.
+ */
+export interface Cache {
+  /** `'auto'` is an AutoCache before its first use */
+  readonly implementation: 'auto' | 'dynamic' | 'static'
+  /** In tokens, after the last call */
+  readonly length: number
+  /** How many tokens of the last prompt it had already */
+  readonly reused: number
+  /**
+   * The cache as a file, for a later run of the program. It is large, has the text in it, and is for this model only, in the same dtype.
+   * Rejects for prompts with images or audio.
+   */
+  save(): Promise<Uint8Array>
+  /** Frees the memory. It can be used again. */
+  clear(): Promise<void>
+  /** Frees it, after the calls that have it */
+  release(): Promise<void>
+}
+
+export interface StaticCacheOptions {
+  /** In tokens. Models that have the length in their graph do not need it; with less, a text ends earlier. */
+  max_cache_len?: number
+}
+
 export interface TextGenerationOptions extends GenerationOptions, TextOptions {
   /** Each one ends the text, and is not part of it. */
   stop_strings?: string[]
   /** How to read the message, as JSON; else as the model says */
   response_template?: string
-  /** Keeps the cache for the next call, which computes only what is new. For one input at a time */
-  reuse_cache?: boolean
+  /** Keeps what is computed for the next call, which computes only what is new: an AutoCache, for example. For one input at a time */
+  cache?: Cache
 }
 
 export interface ZeroShotOptions {

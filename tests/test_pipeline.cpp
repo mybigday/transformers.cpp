@@ -301,7 +301,7 @@ int main() {
         }
 
         // Only what is new runs, when there is a cache.
-        o.cache             = std::make_shared<DecoderCache>();
+        o.cache             = std::make_shared<AutoCache>();
         FakeDecoder::tokens = 0;
         CHECK(p->run("ab", o).text == "cdefghi" && FakeDecoder::tokens == 9 && o.cache->length() == 9);
         CHECK(p->run("abcdefghia", o).text == "bc" && o.cache->reused() == 9 && FakeDecoder::tokens == 11);

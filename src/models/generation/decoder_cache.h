@@ -54,7 +54,7 @@ struct CacheLayout {
 namespace transformers {
 
 // The memory of one run of a decoder, for one batch of sequences.
-struct DecoderCache::State {
+struct Cache::State {
     using Layout = generation::CacheLayout;
     using Entry  = generation::CacheEntry;
 
@@ -83,7 +83,7 @@ struct DecoderCache::State {
     // What is to be saved, and the places of keep(). Throws when that is not possible.
     std::vector<CachePart> parts(std::vector<size_t> & checkpoints) const;
     // Takes over what was saved, in a state that is new.
-    void restore(const DecoderCache::Saved & saved);
+    void restore(const Cache::Saved & saved);
 
     const std::shared_ptr<Model> model; // that it belongs to
     Session &                    graph;

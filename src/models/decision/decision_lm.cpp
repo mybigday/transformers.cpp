@@ -97,7 +97,7 @@ public:
         const bool together = !nimble_ && template_ && reads(*template_, "questions");
 
         Scores       out;
-        DecoderCache cache; // questions about the same state begin with the same tokens
+        AutoCache cache; // questions about the same state begin with the same tokens
         for (size_t i = 0; i < asked.size(); i += together ? asked.size() : 1) {
             const Json   shown  = nimble_ || together ? all : Json::array({ all[i] });
             const auto   prompt = encode_prompt(render(input.state, asked[i].variables, shown));

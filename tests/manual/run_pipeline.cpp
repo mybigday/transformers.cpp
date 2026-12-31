@@ -254,7 +254,7 @@ json run_task(const std::string & task, const std::string & model, const LoadOpt
     }
     if (task == ImageTextToText::name || task == AudioTextToText::name || task == AnyToAny::name) {
         // {"text": ... or "messages": [...], "images": [files], "audios": [files]}; with "turns" in the options, each case goes on with the cache of the last one
-        const auto cache = std::make_shared<DecoderCache>();
+        const auto cache = std::make_shared<AutoCache>();
         const auto go    = [&](auto one) {
             using T = decltype(one);
             return run<T>(model, load, cases, [](const json & j) { return multimodal(j); }, [&](const json & j, typename T::Options & o) {

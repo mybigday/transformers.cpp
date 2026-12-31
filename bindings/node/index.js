@@ -1,12 +1,12 @@
 const { existsSync } = require('node:fs')
 const { dirname, join } = require('node:path')
-const { makeRuntime } = require('../common/native.js')
+const { makeCaches, makeRuntime } = require('../common/native.js')
 
 const ADDON = 'transformers-node.node'
 
-// Next to this file: what is published, and what `npm run build:node` makes
+// Next to this file: what `npm run build:node` makes, and what is published, which can be older
 const load = () => {
-  const found = [join(__dirname, 'prebuilds', `${process.platform}-${process.arch}`, ADDON), join(__dirname, 'build', 'Release', ADDON)].find((path) => existsSync(path))
+  const found = [join(__dirname, 'build', 'Release', ADDON), join(__dirname, 'prebuilds', `${process.platform}-${process.arch}`, ADDON)].find((path) => existsSync(path))
   if (!found) throw new Error(`transformers.cpp has no addon for ${process.platform}-${process.arch}, only for Linux, macOS and Windows on x64 and arm64`)
   return require(found)
 }
@@ -30,21 +30,27 @@ const ortLibrary = () => {
 // The result comes after the last text, as in the other bindings.
 const inOrder = (addon) => ({
   ...addon,
-  run(pipeline, inputs, options, data, on_text) {
-    if (!on_text) return addon.run(pipeline, inputs, options, data, null)
+  run(pipeline, inputs, options, data, cache, on_text) {
+    if (!on_text) return addon.run(pipeline, inputs, options, data, cache, null)
     let end
     const ended = new Promise((resolve) => {
       end = resolve
     })
-    const { promise, stop } = addon.run(pipeline, inputs, options, data, (text, i) => (text === null ? end() : on_text(text, i)))
+    const { promise, stop } = addon.run(pipeline, inputs, options, data, cache, (text, i) => (text === null ? end() : on_text(text, i)))
     return { promise: promise.finally(() => ended), stop }
   },
 })
 
 let native
+const addon = () => (native ??= inOrder(load()))
+
+const caches = makeCaches(addon)
+// One by one, so that Node.js finds the names for import
+exports.AutoCache = caches.AutoCache
+exports.DynamicCache = caches.DynamicCache
+exports.StaticCache = caches.StaticCache
 
 /** @see ../common/index.d.ts */
 exports.createRuntime = async ({ runtime = 'ort', library } = {}) => {
-  native ??= inOrder(load())
-  return makeRuntime(native, native.openRuntime(runtime, library ?? (runtime === 'ort' ? ortLibrary() : '')))
+  return makeRuntime(addon(), addon().openRuntime(runtime, library ?? (runtime === 'ort' ? ortLibrary() : '')))
 }

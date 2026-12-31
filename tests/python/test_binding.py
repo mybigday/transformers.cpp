@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 import transformers_cpp
-from transformers_cpp import Cancelled, Error, Model, Runtime, Stop, _values, pipeline
+from transformers_cpp import AutoCache, Cancelled, DynamicCache, Error, Model, Runtime, StaticCache, Stop, _values, pipeline
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 IDS = [27, 29, 24, 13, 18, 19, 20, 12]  # as natively
@@ -226,6 +226,72 @@ def test_pillow_images():
 def test_all_names_are_there():
     for name in transformers_cpp.__all__:
         assert getattr(transformers_cpp, name).__doc__
+
+
+def test_a_cache_for_later(runtime, model, generate, tmp_path):
+    long = "w1 w2 w3 w4 w5 w6"
+    expected = generate(long + " w7", max_new_tokens=8)["ids"]
+    with AutoCache() as cache, pipeline("text-generation", model, runtime=runtime, providers=["CPU"]) as other:
+        assert (cache.implementation, cache.length, cache.reused) == ("auto", 0, 0)
+        with pytest.raises(Error, match="empty"):
+            cache.save()
+        generate(long, max_new_tokens=8, cache=cache)
+        assert (cache.implementation, cache.reused) == ("dynamic", 0)
+        saved = cache.save()
+        path = tmp_path / "快取.safetensors"
+        assert cache.save(path) is None and path.read_bytes() == saved
+        for file in (saved, path, str(path)):
+            for kind in (AutoCache, DynamicCache):
+                with kind.load(file) as loaded:
+                    assert isinstance(loaded, kind) and loaded.length == cache.length
+                    assert other(long + " w7", max_new_tokens=8, cache=loaded)["ids"] == expected
+                    assert loaded.reused == 6
+        with pytest.raises(Error, match="cannot load the cache"):
+            AutoCache.load(b"x" * 20)
+        cache.clear()
+        assert cache.length == 0
+        with StaticCache(10) as small:  # on the CPU, the attention becomes one operator, which writes in place
+            assert len(generate(long, max_new_tokens=8, cache=small)["ids"]) == 4 and small.implementation == "static"
+        with pytest.raises(Error, match="needs max_cache_len"):
+            generate(long, cache=StaticCache())
+        with pytest.raises(TypeError, match="must be an AutoCache"):
+            generate(long, cache={})
+
+        # Another call cannot have it at the same time, and its own on_text neither.
+        failed = []
+
+        def on_text(_):
+            thread = threading.Thread(target=lambda: failed.append(pytest.raises(Error, other, long, cache=cache).value))
+            thread.start()
+            thread.join()
+            return False
+
+        generate(long, max_new_tokens=8, cache=cache, on_text=on_text)
+        assert "in use" in str(failed[0])
+        generate(long, max_new_tokens=8, cache=cache)
+    with pytest.raises(RuntimeError, match="closed"):
+        generate(long, cache=cache)
+
+
+def test_speech_recognition_gets_its_options(runtime, tmp_path):
+    (tmp_path / "onnx").mkdir()
+    shutil.copy(FIXTURES / "speech/ctc.onnx", tmp_path / "onnx/model.onnx")
+    files = {
+        "config.json": {"model_type": "wav2vec2", "architectures": ["Wav2Vec2ForCTC"], "pad_token_id": 0},
+        "preprocessor_config.json": {"feature_extractor_type": "Wav2Vec2FeatureExtractor", "sampling_rate": 16000, "do_normalize": False},
+        "tokenizer.json": {"added_tokens": [], "decoder": {"type": "CTC", "pad_token": "_", "word_delimiter_token": "|", "cleanup": False}, "model": {"type": "WordLevel", "unk_token": "_", "vocab": {"_": 0, "a": 1, "b": 2, "|": 3}}},
+    }
+    for name, value in files.items():
+        (tmp_path / name).write_text(json.dumps(value), encoding="utf-8")
+    audio = {"data": np.eye(4, dtype=np.float32)[[1, 0, 2]].ravel(), "sampling_rate": 16000}
+    with pipeline("automatic-speech-recognition", tmp_path, runtime=runtime, providers=["CPU"]) as transcribe:
+        assert transcribe(audio, num_beams=1, hotwords=[], hotwords_score=2)["text"] == "ab"
+        with pytest.raises(Error, match="does not support hotwords"):
+            transcribe(audio, hotwords=["ab"])
+        with pytest.raises(Error, match="no beam search"):
+            transcribe(audio, num_beams=2)
+        with pytest.raises(Error, match="does not take a cache"):
+            transcribe(audio, cache=AutoCache())
 
 
 def test_voices_and_speakers(runtime, generate, tmp_path):

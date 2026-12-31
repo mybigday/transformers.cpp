@@ -103,7 +103,7 @@ void test_llava() {
     repo.decoder(1);
     const auto               p = pipeline<ImageTextToText>(repo.tmp.path, repo.backend);
     ImageTextToText::Options options;
-    options.cache = std::make_shared<DecoderCache>();
+    options.cache = std::make_shared<AutoCache>();
 
     // The features take the places of the image.
     repo.script    = { 3, 4, kEnd };
@@ -256,7 +256,7 @@ void test_conversation() {
     write(repo.tmp.path / "tokenizer_config.json", json{ { "chat_template", "{% for m in messages %}{% if m.content is string %}{{ m.content }} {% else %}{% for p in m.content %}{{ '<image> ' if p.type == 'image' else p.text + ' ' }}{% endfor %}{% endif %}{% endfor %}" } }.dump());
     const auto        p = pipeline<AnyToAny>(repo.tmp.path, repo.backend);
     AnyToAny::Options options;
-    options.cache = std::make_shared<DecoderCache>();
+    options.cache = std::make_shared<AutoCache>();
 
     // The images stay with their messages, and the cache with the chat.
     Conversation chat;
@@ -346,7 +346,7 @@ void test_features() {
         return std::vector<ValueMap>{ { { "pixel_values", make_value(x) } } };
     };
     const auto   vision = encoder({ info("pixel_values", DType::f32, { -1, 3, 4, 4 }) });
-    DecoderCache cache;
+    AutoCache cache;
     using Runs       = std::vector<size_t>;
     const auto check = [&](const std::vector<float> & values, const Runs & expected) {
         runs.clear();

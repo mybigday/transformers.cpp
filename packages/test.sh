@@ -18,9 +18,9 @@ sed -n 's/.*static constexpr const char \* name = "\([a-z0-9-]*\)".*/\1/p' "$roo
 sed -n "/^export interface Tasks</,/^}/s/^  '\\{0,1\\}\\([a-z0-9-]*\\)'\\{0,1\\}: Of<.*/\\1/p" "$root/bindings/common/tasks.d.ts" | sort > tasks.ts.txt
 diff tasks.cpp.txt tasks.ts.txt
 cat > use.js <<'END'
-import { createRuntime } from '@fugood/transformers.node'
+import { AutoCache, createRuntime, DynamicCache, StaticCache } from '@fugood/transformers.node'
 import { createRuntime as web } from 'transformers.wasm'
-if (!(await createRuntime()).version || typeof web !== 'function') throw new Error('not usable')
+if (!(await createRuntime()).version || [new AutoCache(), new DynamicCache(), new StaticCache()].some((cache) => cache.length !== 0) || typeof web !== 'function') throw new Error('not usable')
 END
 node use.js
 TFCPP_TEST_PACKAGE="$project/node_modules/@fugood/transformers.node" node --test "$root/tests/node/test.mjs"

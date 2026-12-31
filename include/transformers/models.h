@@ -85,7 +85,7 @@ public:
         std::vector<int64_t> ids;     ///< for generate()
         ValueMap             context;
     };
-    virtual Prompt                    encode(const ValueMap & inputs, DecoderCache * cache = nullptr) const = 0; ///< of one text, from the processor
+    virtual Prompt                    encode(const ValueMap & inputs, Cache * cache = nullptr) const = 0; ///< of one text, from the processor
     virtual const Decoder &           decoder() const                       = 0;
     virtual const GenerationOptions & defaults() const                      = 0;
 

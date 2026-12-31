@@ -46,7 +46,7 @@ const checkCaches = (check, caches, location, what) => {
 }
 
 // What the next run needs stays on the GPU, and is freed after that.
-export async function testWebGpu({ ort, build, createRuntime, fixture, check, fails, log }) {
+export async function testWebGpu({ ort, build, createRuntime, AutoCache, fixture, check, fails, log }) {
   const { watched, made, caches } = watch(ort, 'gpu-buffer')
   const rt = await createRuntime({ ort: watched, build })
   const model = await openDecoder(rt, await fixture('generation/growing.onnx'))
@@ -60,10 +60,12 @@ export async function testWebGpu({ ort, build, createRuntime, fixture, check, fa
   onGpu('beam search')
   check(`${beams.ids}` === `${(await onCpu('w1 w2 w3', { ...options, num_beams: 3 })).ids}`, `beam search: ${beams.ids}`)
   caches.length = 0
-  await generate('w1 w2 w3', { ...options, reuse_cache: true })
+  const cache = new AutoCache()
+  await generate('w1 w2 w3', { ...options, cache })
   caches.length = 0
-  const other = await generate('w1 w2 w5', { ...options, reuse_cache: true }) // the cache is cut
+  const other = await generate('w1 w2 w5', { ...options, cache }) // the cache is cut
   onGpu('a cache that is cut')
+  await cache.release()
   check(`${other.ids}` === `${(await onCpu('w1 w2 w5', options)).ids}`, `a cache that is cut: ${other.ids}`)
   await generate.release()
   await onCpu.release()
@@ -89,7 +91,7 @@ export async function testWebGpu({ ort, build, createRuntime, fixture, check, fa
 }
 
 // The same with WebNN, which takes only graphs whose sizes are all known.
-export async function testWebNn({ ort, build, createRuntime, fixture, check, log }) {
+export async function testWebNn({ ort, build, createRuntime, AutoCache, fixture, check, log }) {
   const { watched, made, caches } = watch(ort, 'ml-tensor')
   const rt = await createRuntime({ ort: watched, build })
   let dispatched = 0
@@ -103,7 +105,8 @@ export async function testWebNn({ ort, build, createRuntime, fixture, check, log
       const model = await openDecoder(rt, await fixture(`generation/${name}.onnx`))
       dispatched = 0
       const generate = await model.pipeline('text-generation', { providers: [{ name: 'webnn', options: { deviceType: 'cpu' } }] })
-      const { ids } = await generate('w1 w2 w3', { max_new_tokens: 8, reuse_cache: true })
+      const cache = new AutoCache()
+      const { ids } = await generate('w1 w2 w3', { max_new_tokens: 8, cache })
       check(`${ids}` === '27,29,24,13,18,19,20,12', `${name}: ids ${ids}`)
       if (name === 'fixed') check(`${caches.splice(0, 2)}` === 'cpu,cpu', 'the empty cache of the first run')
       checkCaches(check, caches, location, name)
@@ -111,9 +114,10 @@ export async function testWebNn({ ort, build, createRuntime, fixture, check, log
       const onCpu = await model.pipeline('text-generation')
       const expected = await onCpu('w1 w2 w5', { max_new_tokens: 8 })
       caches.length = 0
-      const other = await generate('w1 w2 w5', { max_new_tokens: 8, reuse_cache: true }) // the cache is cut
+      const other = await generate('w1 w2 w5', { max_new_tokens: 8, cache }) // the cache is cut
       checkCaches(check, caches, location, `${name}, cut`)
       check(`${other.ids}` === `${expected.ids}`, `${name}, cut: ${other.ids}, not ${expected.ids}`)
+      await cache.release()
       await generate.release()
       await onCpu.release()
       await model.close()

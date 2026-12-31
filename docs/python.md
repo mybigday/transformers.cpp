@@ -57,6 +57,23 @@ speak("Hello there.", speaker=speaker)  # or speaker=Path("amy.speaker")
 
 A speaker is for the model that made it, in any dtype.
 
+## Keep what was computed
+
+```python
+from transformers_cpp import AutoCache
+
+cache = AutoCache()
+generate(instructions, cache=cache, max_new_tokens=1)
+generate(instructions + question, cache=cache)  # computes only what is new
+cache.reused  # how many tokens of that prompt it had
+cache.save("instructions.safetensors")  # or, without a path, returns bytes
+
+# later, or in another process
+cache = AutoCache.load("instructions.safetensors")  # or the bytes
+```
+
+Each chat can have a cache of its own, with any pipeline of the same model. One call at a time can use it. Instead of an `AutoCache` it can be a `DynamicCache` or a `StaticCache(max_cache_len)`: [Caches](text-generation.md#caches) says which models take them, and what is in a file.
+
 ## The runtime
 
 The package uses the library of [onnxruntime](https://pypi.org/project/onnxruntime/) 1.31 or later when it is installed, or that of [ai-edge-litert](https://pypi.org/project/ai-edge-litert/) for `runtime="litert"`. A `Runtime` takes another one, and loads execution providers that are libraries of their own:

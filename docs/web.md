@@ -16,7 +16,7 @@ const outputs = await session.run({ input_features: tensor })
 ```
 
 - An array of inputs gives an array of outputs, and an array of messages is a chat. Images are `{ data, width, height }`, such as `ImageData`.
-- Options have the names of `transformers`, such as `max_new_tokens` and `top_k`. `on_text: (text) => ...` gets text as it is made, and ends it by returning `false`. `reuse_cache: true` keeps the cache of a chat for its next turn.
+- Options have the names of `transformers`, such as `max_new_tokens` and `top_k`. `on_text: (text) => ...` gets text as it is made, and ends it by returning `false`. `cache: new AutoCache()` keeps [what was computed](javascript.md#keep-what-was-computed) for the next turn of a chat.
 - Call `release()` on what `pipeline()` and `load()` return, and `close()` on the model.
 - The pipelines make the WebAssembly file larger: 3.5 MB instead of 0.3 MB (1.1 MB with gzip). `-DTFCPP_PIPELINES=OFF` leaves them out.
 

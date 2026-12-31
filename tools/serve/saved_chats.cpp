@@ -59,7 +59,7 @@ std::vector<CachedChat> SavedChats::load() const {
             chat.file = one.at("file").get<std::string>();
             if (!is_mine(chat.file)) throw Error("'" + chat.file + "' is not the name of a cache");
             try {
-                chat.cache = DecoderCache::load(directory_ / chat.file);
+                chat.cache = AutoCache::load(directory_ / chat.file);
                 out.push_back(std::move(chat));
             } catch (const std::exception & e) {
                 std::fprintf(stderr, "%s: a saved chat is left out: %s\n", model_.c_str(), e.what());

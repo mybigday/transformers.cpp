@@ -164,7 +164,7 @@ struct TextGeneration {
     struct Options : GenerationOptions {
         std::vector<std::string>            stop_strings; ///< each one ends the text, and is not part of it
         std::function<bool(const Token &)>  on_token;     ///< called as the text is made; false ends this output
-        std::shared_ptr<DecoderCache>       cache;        ///< for a single input: kept for the next call
+        std::shared_ptr<Cache>       cache;        ///< for a single input: kept for the next call
 
         /// For chats: what happens in the message as it is written, such as its reasoning, its text and calls of tools; false
         /// ends this output.

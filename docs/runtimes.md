@@ -52,7 +52,7 @@ options.stop = stop.token();
 auto answer  = generate->run(prompt, options); // another thread calls stop.request()
 ```
 
-Tasks that make text return what they have until then, with `FinishReason::cancelled`. Others throw `Cancelled`. The pipeline can be used again, and a `DecoderCache` keeps what it had before the run, or the part of the run that is complete, unless the graph writes over it.
+Tasks that make text return what they have until then, with `FinishReason::cancelled`. Others throw `Cancelled`. The pipeline can be used again, and a cache keeps what it had before the run, or the part of the run that is complete, unless the graph writes over it.
 
 How soon a graph ends depends on the runtime. ONNX Runtime ends between two operators, which takes a few milliseconds on a computer. LiteRT does so too, but XNNPACK and accelerators often run a whole graph as one operator, which is then completed. The same can be true for other accelerators, such as an NPU. On the Web, only the next graph does not start.
 

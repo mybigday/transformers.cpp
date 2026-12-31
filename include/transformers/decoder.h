@@ -29,6 +29,8 @@ public:
 
     /// How many tokens a sequence can have; 0 when not known.
     size_t max_length() const { return max_length_; }
+    /// With this cache. Throws when it is not of a kind that the graph works with.
+    size_t max_length(const Cache & cache) const;
 
     /// Whether sequences of different lengths can run together, with padding on the left.
     bool   takes_padding() const { return takes_padding_; }
@@ -42,14 +44,14 @@ public:
     /// has is only used when these are the same values. For a prompt that is not only text it can have inputs_embeds
     /// [1, tokens, size] of the prompt, whose ids then only are for logits processors, and position_ids [axes, 1, tokens].
     /// Of these, the cache is used up to where they differ.
-    Tensor begin(DecoderCache & cache, const std::vector<std::vector<int64_t>> & prompts, size_t capacity, const ValueMap & context = {}) const;
+    Tensor begin(Cache & cache, const std::vector<std::vector<int64_t>> & prompts, size_t capacity, const ValueMap & context = {}) const;
 
     /// Adds one token to each sequence, and returns the logits of the next.
-    Tensor step(DecoderCache & cache, const std::vector<int64_t> & ids) const;
+    Tensor step(Cache & cache, const std::vector<int64_t> & ids) const;
 
     /// Sequence i goes on as a copy of what `sequences[i]` is now, for beam search. There can be more or less of them than
     /// before. All must be of the same prompt.
-    void select(DecoderCache & cache, const std::vector<size_t> & sequences) const;
+    void select(Cache & cache, const std::vector<size_t> & sequences) const;
 
     /// Runs `ids` at once, for other outputs of the graph, such as attentions.
     ValueMap outputs(const std::vector<int64_t> & ids, const ValueMap & context, const std::vector<std::string> & names) const;
@@ -59,9 +61,9 @@ private:
     struct Inputs;
 
     Decoder(std::shared_ptr<Model> model, const nlohmann::json & config, const std::string & graph, Embed make, Session * embed);
-    size_t same_context(const DecoderCache::State & state, const ValueMap & context, size_t length) const;
-    void   bind_context(DecoderCache::State & state, const ValueMap & context) const;
-    Tensor run(DecoderCache & cache, const std::vector<int64_t> & ids, const std::vector<int64_t> & mask) const;
+    size_t same_context(const Cache::State & state, const ValueMap & context, size_t length) const;
+    void   bind_context(Cache::State & state, const ValueMap & context) const;
+    Tensor run(Cache & cache, const std::vector<int64_t> & ids, const std::vector<int64_t> & mask) const;
 
     std::shared_ptr<Model>   model_;
     std::shared_ptr<Session> decode_; ///< of the graph, when it has several signatures
@@ -83,7 +85,7 @@ using OnToken = std::function<std::optional<FinishReason>(size_t sequence, int64
 /// depend on the others: each one has random numbers of its own. `tokenizer` is for logits processors. `cache`
 /// is for a single prompt, and `context` is that of Decoder::begin().
 std::vector<Generated> generate(const Decoder & decoder, const std::vector<std::vector<int64_t>> & prompts, const GenerationOptions & options,
-                                const OnToken & on_token = nullptr, std::shared_ptr<const Tokenizer> tokenizer = nullptr, DecoderCache * cache = nullptr,
+                                const OnToken & on_token = nullptr, std::shared_ptr<const Tokenizer> tokenizer = nullptr, Cache * cache = nullptr,
                                 const ValueMap & context = {});
 
 } // namespace transformers
