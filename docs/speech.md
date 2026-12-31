@@ -19,7 +19,7 @@ auto out = transcribe->run(Audio{ samples, 16000 }, o); // mono, -1 to 1, at the
 | Moonshine | no | parts of 30 seconds |
 | Cohere Transcribe, and 2 | words, and sentences made of them, with 2 only | parts of up to 35 seconds, split where it is quiet |
 | Parakeet CTC, wav2vec2, wav2vec2-BERT, HuBERT, WavLM, UniSpeech, SenseVoice | words, and sentences made of them | overlapping windows |
-| Parakeet TDT | the same | overlapping windows, decoded as one |
+| Parakeet TDT, Zipformer and Zapformer transducers | the same | overlapping windows, decoded as one |
 | streaming Zipformer transducer | the same | as it comes |
 
 There is no retry at a higher temperature. `LoadOptions::graph_dtypes` gives single graphs another dtype, for example `{ { "decoder_model_merged", "q4" } }`.

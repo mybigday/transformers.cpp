@@ -11,7 +11,7 @@ namespace transformers {
 namespace {
 
 // Log-mel spectrogram of `n_samples` samples (30 seconds), or of all without truncation: input_features
-// [1, mels, frames].
+// [1, mels, frames], and attention_mask [1, frames] with `return_attention_mask`.
 class WhisperFeatureExtractor final : public FeatureExtractor {
 public:
     explicit WhisperFeatureExtractor(nlohmann::json config) : FeatureExtractor(std::move(config)) {
@@ -25,6 +25,7 @@ public:
         const auto filters = c.contains("mel_filters") && c["mel_filters"].is_array() ? c["mel_filters"].get<math::Matrix>()
                                                                                       : math::mel_filter_bank(fft / 2 + 1, mels, 0, 8000, sampling_rate());
         filters_           = static_cast<int64_t>(filters.size());
+        mask_              = c.value("return_attention_mask", false);
         math::SpectrogramOptions options;
         options.window  = math::hann_window(fft);
         options.hop     = static_cast<size_t>(hop_);
@@ -44,12 +45,19 @@ protected:
         (*mel_)(samples.data(), samples.size(), total, frames, out.as<float>());
         const float highest = k.log(out.as<float>(), n, 1e-10f, 0.434294481903251828f); // log10
         k.scale(out.as<float>(), n, highest - 8, 0.25f, 1);
-        return { { "input_features", make_value(std::move(out)) } };
+        ValueMap values{ { "input_features", make_value(std::move(out)) } };
+        if (mask_) { // 1 for each frame that begins in the audio, and 0 for those of the silence after it
+            std::vector<int64_t> heard(frames);
+            for (size_t t = 0; t < frames; ++t) heard[t] = t * static_cast<size_t>(hop_) < samples.size();
+            values["attention_mask"] = make_value(Tensor::from(DType::i64, { 1, static_cast<int64_t>(frames) }, heard));
+        }
+        return values;
     }
 
 private:
     int                                  hop_, samples_, frames_;
     int64_t                              filters_;
+    bool                                 mask_;
     std::unique_ptr<math::MelSpectrogram> mel_;
 };
 

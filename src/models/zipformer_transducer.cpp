@@ -1,5 +1,5 @@
 #include "models/common/check_speech_options.h"
-#include "common/transducer.h"
+#include "common/offline_transducer.h"
 #include "core/register.h"
 #include "math/kernels.h"
 #include "transformers/error.h"
@@ -120,7 +120,11 @@ TFCPP_REGISTER(zipformer_transducer) {
     registry.add<AlignedSpeechModel>({
         "zipformer_transducer",
         [](const ModelContext & c) { return c.model_type() == "zipformer_transducer" && has_transducer(c); },
-        [](ModelContext & c) { return std::make_unique<Zipformer>(c); },
+        [](ModelContext & c) -> std::unique_ptr<AlignedSpeechModel> {
+            // Only a streaming encoder has states that it takes from one chunk to the next.
+            if (c.config().contains("encoder_states")) return std::make_unique<Zipformer>(c);
+            return std::make_unique<OfflineTransducer>(c);
+        },
     });
 }
 

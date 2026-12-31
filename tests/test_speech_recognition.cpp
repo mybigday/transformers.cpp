@@ -271,6 +271,93 @@ void test_zipformer(const fs::path & dir) {
     CHECK(p->run(Audio{ {}, 16000 }).text.empty());
 }
 
+// Each frame says its token and its duration, 10 * duration + id. The decoder shows the last two tokens, and its state
+// counts them. The languages are only told apart by what the graphs are given.
+void test_offline_transducer(const fs::path & dir) {
+    const Shape state{ 1, 1, 2 };
+    int64_t     language = 0;
+    std::map<std::string, Graph> graphs;
+    graphs["encoder_model"] = { { info("input_features", DType::f32, { 1, -1, 80 }), info("language", DType::i64, { 1 }) }, { info("last_hidden_state", DType::f32, { 1, -1, 1 }) }, [&](const ValueMap & in) {
+        language = in.at("language")->to_cpu().as<int64_t>()[0];
+        const std::vector<float> says{ 1, 2, 12, 0, 13, 4, 14, 20, 11, 15 }; // what the model hears in 40 frames
+        return ValueMap{ { "last_hidden_state", make_value(Tensor::from<float>(DType::f32, { 1, 10, 1 }, says)) } };
+    } };
+    const auto decoder = [&](bool lstm) {
+        std::vector<ValueInfo> in{ info("input_ids", DType::i64, { 1, 2 }) }, out{ info("decoder_hidden_states", DType::f32, { 1, 1, 2 }) };
+        for (const char * name : { "h", "c" }) {
+            if (!lstm) break;
+            in.push_back(info((std::string("past_state.") + name).c_str(), DType::f32, state));
+            out.push_back(info((std::string("present_state.") + name).c_str(), DType::f32, state));
+        }
+        return Graph{ in, out, [state, lstm](const ValueMap & given) {
+            const Tensor ids = given.at("input_ids")->to_cpu();
+            ValueMap     made;
+            float        count = 0;
+            if (lstm) {
+                count = given.at("past_state.h")->to_cpu().as<float>()[0] + 1; // also for the blank at the beginning
+                for (const char * name : { "present_state.h", "present_state.c" }) made[name] = make_value(Tensor::from<float>(DType::f32, state, { count, 0 }));
+            }
+            made["decoder_hidden_states"] = make_value(Tensor::from<float>(DType::f32, { 1, 1, 2 }, { static_cast<float>(ids.as<int64_t>()[0] * 10 + ids.as<int64_t>()[1]), count }));
+            return made;
+        } };
+    };
+    std::vector<float> seen; // by the joint graph
+    const auto joint = [&](bool durations) {
+        std::vector<ValueInfo> out{ info("token_logits", DType::f32, { 1, 1, 9 }) };
+        if (durations) out.push_back(info("duration_logits", DType::f32, { 1, 1, 3 }));
+        return Graph{ { info("encoder_hidden_states", DType::f32, { 1, 1, 1 }), info("decoder_hidden_states", DType::f32, { 1, 1, 2 }), info("language", DType::i64, { 1 }) }, out, [&seen, durations, &language](const ValueMap & in) {
+            const int  frame = static_cast<int>(in.at("encoder_hidden_states")->to_cpu().as<float>()[0]);
+            const auto last  = in.at("decoder_hidden_states")->to_cpu();
+            CHECK(in.at("language")->to_cpu().as<int64_t>()[0] == language);
+            seen.assign(last.as<float>(), last.as<float>() + 2);
+            const int id = frame % 10, again = static_cast<int>(last.as<float>()[0]) % 10;
+            ValueMap  made{ { "token_logits", make_value(one_hot({ 1, 1, 9 }, { durations || id != again ? id : 0 })) } };
+            // A blank with 0 frames as its best duration, and then 2
+            if (durations) made["duration_logits"] = make_value(Tensor::from<float>(DType::f32, { 1, 1, 3 }, { frame / 10 == 0 ? 3.0f : 0.0f, frame / 10 == 1 ? 3.0f : 0.0f, frame / 10 == 2 ? 3.0f : 1.0f }));
+            return made;
+        } };
+    };
+    json config{ { "model_type", "zapformer_tdt" }, { "languages", { "en", "zh-Hans", "zh-Hant", "no-Bokm\u00e5l" } }, { "context_size", 2 }, { "durations", { 0, 1, 2 } }, { "max_symbols_per_step", 2 },
+                 { "subsampling_factor", 4 }, { "min_input_frames", 16 }, { "max_input_frames", 200 } };
+    const json features{ { "feature_extractor_type", "ZipformerFeatureExtractor" }, { "sampling_rate", 16000 }, { "num_mel_bins", 80 }, { "snip_edges", false } };
+    const Audio audio{ std::vector<float>(6400), 16000 }; // 10 frames of 40 ms
+    Task::Options o;
+    o.timestamps = Task::Timestamps::word;
+    o.language   = "en";
+    graphs["decoder_model"] = decoder(true);
+    graphs["joint_model"]   = joint(true);
+    {
+        // Frames 0, 1 and 5 have two tokens each, which is the most; the blank in frame 3 goes on by 2, over " th"
+        const auto p   = make(dir / "tdt", config, features, graphs);
+        const auto out = p->run(audio, o);
+        CHECK(out.text == "one one two two tworeereeree." && out.language == "en" && seen[0] == 44 && seen[1] == 9);
+        CHECK(out.chunks.size() == 5 && near(out.chunks.back().start, 0.08) && near(out.chunks.back().end, 0.40));
+
+        for (const auto & [name, index] : std::map<std::string, int64_t>{ { "en-US", 0 }, { "English", 0 }, { "zh", 1 }, { "chinese", 1 }, { "zh_hant", 2 }, { "<|zh|>", 1 }, { "norwegian", 3 }, { "no-Bokm\u00e5l", 3 } }) {
+            o.language = name;
+            CHECK(p->run(audio, o).language == config["languages"][static_cast<size_t>(index)] && language == index);
+        }
+        for (const char * name : { "", "zh-TW", "fr", "nonsense" }) {
+            o.language = name;
+            CHECK_ERROR(p->run(audio, o), "en, zh-Hans, zh-Hant");
+        }
+        o.language = "en";
+        CHECK(p->run(Audio{ std::vector<float>(2000), 16000 }, o).text.empty()); // 12 or 13 frames of the features
+        o.chunk_length_s = 5;
+        CHECK_ERROR(p->run(Audio{ std::vector<float>(16000 * 6), 16000 }, o), "chunk_length_s");
+        o.chunk_length_s = 0;
+    }
+    // Without durations: a token stays in its frame and a blank goes on by one; and a language for when none is given
+    config.erase("durations");
+    config["model_type"]       = "zipformer_transducer";
+    config["default_language"] = "zh-Hant";
+    graphs["decoder_model"]    = decoder(false);
+    graphs["joint_model"]      = joint(false);
+    o.language                 = "";
+    const auto out             = make(dir / "rnnt", config, features, graphs)->run(audio, o);
+    CHECK(out.text == "one two three one." && out.language == "zh-Hant" && language == 2 && seen[1] == 0);
+}
+
 // Whisper with fixed shapes and whole numbers, as for NPUs: 8 places, of which the newest token has the last one. The
 // decoder says number `position` of the script, if its cache and its mask are right. Only the graphs say all of this.
 void test_static_whisper(const fs::path & dir) {
@@ -391,6 +478,8 @@ void test_matching(const fs::path & dir) {
     CHECK(matches("parakeet_ctc", "ParakeetForCTC", { "model" }) == 1);
     CHECK(matches("parakeet_tdt", "ParakeetForTDT", { "encoder_model", "decoder_model", "joint_model" }) == 1);
     CHECK(matches("zipformer_transducer", "ZipformerForTransducer", { "encoder_model", "decoder_model", "joint_model" }) == 1);
+    CHECK(matches("zipformer_tdt", "ZipformerForTDT", { "encoder_model", "decoder_model", "joint_model" }) == 1);
+    CHECK(matches("zapformer_tdt", "ZapformerForTDT", { "encoder_model", "decoder_model", "joint_model" }) == 1);
     CHECK(matches("sensevoice", "SenseVoiceModel", { "model" }) == 1);
     CHECK(matches("wav2vec2", "Wav2Vec2ForCTC", { "model" }) == 1);
     CHECK(matches("wavlm", "WavLMForCTC", { "model" }) == 1);
@@ -440,6 +529,7 @@ int main() {
     test_sensevoice(tmp.path / "sensevoice");
     test_tdt(tmp.path / "tdt");
     test_zipformer(tmp.path / "zipformer");
+    test_offline_transducer(tmp.path / "offline_transducer");
     test_static_whisper(tmp.path / "whisper");
     test_matching(tmp.path / "matching");
     test_quantize<uint8_t>();
