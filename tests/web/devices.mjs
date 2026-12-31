@@ -4,6 +4,7 @@
 function watch(ort, location) {
   const made = new Set()
   const caches = []
+  const rows = new Set() // of the logits of each run
   const { InferenceSession } = ort
   const watched = {
     ...ort,
@@ -14,6 +15,7 @@ function watch(ort, location) {
         session.run = async (feeds, ...rest) => {
           for (const [name, t] of Object.entries(feeds)) if (name.startsWith('past') && t.dims[2] > 0) caches.push(t.location)
           const outputs = await run(feeds, ...rest)
+          if (outputs.logits?.dims.length === 3) rows.add(outputs.logits.dims[1])
           for (const t of Object.values(outputs)) {
             if (t.location !== location) continue
             made.add(t)
@@ -26,7 +28,7 @@ function watch(ort, location) {
       },
     },
   }
-  return { watched, made, caches }
+  return { watched, made, caches, rows }
 }
 
 async function openDecoder(rt, graph) {
@@ -47,7 +49,7 @@ const checkCaches = (check, caches, location, what) => {
 
 // What the next run needs stays on the GPU, and is freed after that.
 export async function testWebGpu({ ort, build, createRuntime, AutoCache, fixture, check, fails, log }) {
-  const { watched, made, caches } = watch(ort, 'gpu-buffer')
+  const { watched, made, caches, rows } = watch(ort, 'gpu-buffer')
   const rt = await createRuntime({ ort: watched, build })
   const model = await openDecoder(rt, await fixture('generation/growing.onnx'))
   const onGpu = (what) => checkCaches(check, caches, 'gpu-buffer', what)
@@ -56,6 +58,7 @@ export async function testWebGpu({ ort, build, createRuntime, AutoCache, fixture
   const { ids } = await generate('w1 w2 w3', options)
   check(`${ids}` === '27,29,24,13,18,19,20,12', `ids ${ids}`)
   onGpu('greedy')
+  check(`${[...rows]}` === '1', `logits of ${[...rows]} positions`)
   const beams = await generate('w1 w2 w3', { ...options, num_beams: 3 })
   onGpu('beam search')
   check(`${beams.ids}` === `${(await onCpu('w1 w2 w3', { ...options, num_beams: 3 })).ids}`, `beam search: ${beams.ids}`)
@@ -92,7 +95,7 @@ export async function testWebGpu({ ort, build, createRuntime, AutoCache, fixture
 
 // The same with WebNN, which takes only graphs whose sizes are all known.
 export async function testWebNn({ ort, build, createRuntime, AutoCache, fixture, check, log }) {
-  const { watched, made, caches } = watch(ort, 'ml-tensor')
+  const { watched, made, caches, rows } = watch(ort, 'ml-tensor')
   const rt = await createRuntime({ ort: watched, build })
   let dispatched = 0
   const { dispatch } = MLContext.prototype
@@ -110,6 +113,7 @@ export async function testWebNn({ ort, build, createRuntime, AutoCache, fixture,
       check(`${ids}` === '27,29,24,13,18,19,20,12', `${name}: ids ${ids}`)
       if (name === 'fixed') check(`${caches.splice(0, 2)}` === 'cpu,cpu', 'the empty cache of the first run')
       checkCaches(check, caches, location, name)
+      check(`${[...rows]}` === '1', `${name}: logits of ${[...rows]} positions`)
       check(dispatched > 0, `${name}: WebNN ran nothing`)
       const onCpu = await model.pipeline('text-generation')
       const expected = await onCpu('w1 w2 w5', { max_new_tokens: 8 })
