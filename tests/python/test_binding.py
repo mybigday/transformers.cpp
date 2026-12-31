@@ -228,6 +228,49 @@ def test_all_names_are_there():
         assert getattr(transformers_cpp, name).__doc__
 
 
+def test_a_cache_for_later(runtime, model, tmp_path):
+    options = {"max_new_tokens": 8, "reuse_cache": True}
+    long = "w1 w2 w3 w4 w5 w6"
+    one, two = (pipeline("text-generation", model, runtime=runtime, providers=["CPU"]) for _ in range(2))
+    with one, two:
+        assert "cached_tokens" not in one(long, max_new_tokens=8)
+        with pytest.raises(Error, match="no cache to save"):
+            one.save_cache()
+        assert one(long, **options)["cached_tokens"] == 0
+        saved = one.save_cache()
+        path = tmp_path / "快取.safetensors"
+        assert one.save_cache(path) is None and path.read_bytes() == saved
+        for cache in (saved, path, str(path)):
+            two.load_cache(cache)
+            again = two(long + " w7", **options)
+            assert again["cached_tokens"] == 6 and again["ids"] == one(long + " w7", max_new_tokens=8)["ids"]
+        with pytest.raises(Error, match="cannot load the cache"):
+            two.load_cache(b"x" * 20)
+        two.clear_cache()
+        assert two(long, **options)["cached_tokens"] == 0
+
+
+def test_speech_recognition_gets_its_options(runtime, tmp_path):
+    (tmp_path / "onnx").mkdir()
+    shutil.copy(FIXTURES / "speech/ctc.onnx", tmp_path / "onnx/model.onnx")
+    files = {
+        "config.json": {"model_type": "wav2vec2", "architectures": ["Wav2Vec2ForCTC"], "pad_token_id": 0},
+        "preprocessor_config.json": {"feature_extractor_type": "Wav2Vec2FeatureExtractor", "sampling_rate": 16000, "do_normalize": False},
+        "tokenizer.json": {"added_tokens": [], "decoder": {"type": "CTC", "pad_token": "_", "word_delimiter_token": "|", "cleanup": False}, "model": {"type": "WordLevel", "unk_token": "_", "vocab": {"_": 0, "a": 1, "b": 2, "|": 3}}},
+    }
+    for name, value in files.items():
+        (tmp_path / name).write_text(json.dumps(value), encoding="utf-8")
+    audio = {"data": np.eye(4, dtype=np.float32)[[1, 0, 2]].ravel(), "sampling_rate": 16000}
+    with pipeline("automatic-speech-recognition", tmp_path, runtime=runtime, providers=["CPU"]) as transcribe:
+        assert transcribe(audio, num_beams=1, hotwords=[], hotwords_score=2)["text"] == "ab"
+        with pytest.raises(Error, match="does not support hotwords"):
+            transcribe(audio, hotwords=["ab"])
+        with pytest.raises(Error, match="no beam search"):
+            transcribe(audio, num_beams=2)
+        with pytest.raises(Error, match="has no cache"):
+            transcribe.save_cache()
+
+
 def test_voices_and_speakers(runtime, generate, tmp_path):
     for name in ("onnx", "voices"):
         (tmp_path / name).mkdir()

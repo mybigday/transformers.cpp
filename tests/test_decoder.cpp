@@ -190,8 +190,11 @@ struct Test {
         const auto path = std::filesystem::temp_directory_path() / ("tfcpp_test_cache_" + std::to_string(std::random_device{}()) + ".safetensors");
         cache.save(path);
         CHECK_ERROR(DecoderCache().save(path), "is empty");
+        const std::string bytes = cache.bytes();
+        CHECK(bytes == open_file(path)->text());
+        CHECK_ERROR(DecoderCache::load(memory_blob(bytes.data(), bytes.size() / 2)), "cannot load the cache");
         for (int turn = 0; turn < 2; ++turn) {
-            const auto loaded = DecoderCache::load(path);
+            const auto loaded = turn ? DecoderCache::load(path) : DecoderCache::load(memory_blob(bytes.data(), bytes.size()));
             Ids        longer = ids;
             if (turn == 1) longer.resize(1 + ids.size() / 2);
             if (longer.size() < most) longer.push_back(3);

@@ -416,6 +416,9 @@ export class Runtime {
     }
     return Object.assign(run, {
       createSpeaker: (recording) => run(recording, { create_speaker: true }),
+      saveCache: async () => (await run([], { save_cache: true }))[0],
+      loadCache: async (cache) => void (await run([], { load_cache: cache })),
+      clearCache: async () => void (await run([], { clear_cache: true })),
       stream: (sampling_rate, options) => this.#stream(pointer, sampling_rate, options),
       release: () => this.#free('_tfcpp_pipeline_release', pointer),
     })

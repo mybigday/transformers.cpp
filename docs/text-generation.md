@@ -75,6 +75,7 @@ generate->run(another_prompt, o); // computes only what comes after the part tha
 
 - The model must be the same, in the same dtype and for the same backend. Else the first call with the cache throws. The library compares the sizes of the graph and weight files, and samples of them.
 - The file is large: 25 to 37 KB for each token with the q4 graphs of four models of 0.3 to 0.8 billion parameters, whose caches are float32.
+- `bytes()` returns the file instead, and `load()` also takes a blob, such as `memory_blob()`. The packages for [JavaScript](javascript.md#keep-what-was-computed) and [Python](python.md#keep-what-was-computed) can do both.
 - **The file tells what was said**: it has the tokens of the text. On Linux, macOS and Android only its owner can read it.
 - Only the cache of one text can be saved, without images, audio or an encoder. With ONNX Runtime, it must be in the memory of the CPU.
 - The format is [safetensors](https://huggingface.co/docs/safetensors), so Python can read it. What the tensors mean depends on the graph.

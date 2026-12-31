@@ -341,6 +341,8 @@ template <class T> json to_json(const std::vector<T> & list, Objects & objects) 
 
 // ---- tasks
 
+template <class Task> constexpr bool has_cache = std::is_base_of_v<TextGeneration::Options, typename Task::Options>;
+
 template <class Task> class PipelineOf final : public AnyPipeline {
 public:
     PipelineOf(ModelSourcePtr model, std::shared_ptr<Backend> backend, const LoadOptions & options) : sampling_rate_(sampling_rate_of(*model)), voices_(voices_of(*model)), pipeline_(pipeline<Task>(std::move(model), std::move(backend), options)) {}
@@ -354,6 +356,10 @@ public:
         } else if (given.contains("create_speaker")) {
             throw Error("only text-to-audio has speakers");
         }
+        if (given.contains("save_cache") || given.contains("load_cache") || given.contains("clear_cache")) {
+            if constexpr (has_cache<Task>) return change_cache(given, objects);
+            else throw Error(std::string(Task::name) + " has no cache to keep");
+        }
         std::vector<typename Task::Input> in;
         for (const auto & input : inputs) in.push_back(input_of<typename Task::Input>(input, call));
         typename Task::Options options;
@@ -363,6 +369,9 @@ public:
         for (size_t i = 0; i < results.size(); ++i) {
             if constexpr (std::is_same_v<Task, Decision>) out.push_back(Ordered::parse(results[i].to_json(in[i])));
             else out.push_back(Ordered(to_json(results[i], objects)));
+        }
+        if constexpr (has_cache<Task>) {
+            if (options.cache && out.size() == 1) out[0]["cached_tokens"] = options.cache->reused();
         }
         return out;
     }
@@ -376,6 +385,34 @@ private:
     static Voices voices_of(const ModelSource & model) {
         if constexpr (std::is_same_v<Task, TextToAudio>) return Voices(model);
         else return (void) model, Voices();
+    }
+
+    Ordered change_cache(const json & given, Objects & objects) {
+        Ordered out = Ordered::array();
+        if (given.value("save_cache", false)) {
+            if (!kept_.cache) throw Error("there is no cache to save: nothing ran with reuse_cache");
+            if (const auto path = given.value("path", std::string()); !path.empty()) {
+                kept_.cache->save(std::filesystem::u8path(path));
+            } else {
+                const std::string bytes = kept_.cache->bytes();
+                out.push_back(Ordered(objects.write(DType::u8, bytes.data(), bytes.size())));
+            }
+        } else if (const auto it = given.find("load_cache"); it != given.end()) {
+            BlobPtr file;
+            if (it->is_object() && it->contains("$file")) {
+                file = objects.file(*it);
+            } else if (it->is_object() && it->contains("$data")) {
+                // A copy, as the next call reads it, and what is given is only there for this one.
+                const auto bytes = std::make_shared<const std::vector<uint8_t>>(read_data<uint8_t>(*it, Call{ objects, kept_, sampling_rate_ }));
+                file             = memory_blob(bytes->data(), bytes->size(), bytes);
+            } else {
+                throw Error("a cache is the bytes or the file of one that was saved");
+            }
+            kept_.cache = DecoderCache::load(std::move(file));
+        } else if (given.value("clear_cache", false)) {
+            kept_.cache.reset();
+        }
+        return out;
     }
 
     Ordered create_speakers(const Ordered & recordings, const json & given, const Call & call) {

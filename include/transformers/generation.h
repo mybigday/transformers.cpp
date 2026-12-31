@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include "transformers/source.h"
 #include "transformers/stop.h"
 
 #include <cstdint>
@@ -119,11 +120,13 @@ public:
 
     /// Writes what was computed to a file, for a later run of the program: of a long text that many prompts begin with, for
     /// example. For the cache of one text without images or audio, in memory of the CPU. The text can be read from the file.
-    void save(const std::filesystem::path & path) const;
+    void        save(const std::filesystem::path & path) const;
+    std::string bytes() const; ///< the same file in memory
 
     /// A cache from such a file. The next call that it is given to throws when that is not with the same model in the same dtype.
     /// The file must not be modified until then.
     static std::shared_ptr<DecoderCache> load(const std::filesystem::path & path);
+    static std::shared_ptr<DecoderCache> load(BlobPtr file);
 
     // For implementations of models
     struct State;
@@ -133,6 +136,8 @@ public:
 
 private:
     friend class Decoder;
+    void write(const std::function<void(size_t size)> & begin, const std::function<void(const void * data, size_t size)> & add) const;
+
     bool                      reuse_;
     std::unique_ptr<State>    state_;
     std::unique_ptr<Features> features_;

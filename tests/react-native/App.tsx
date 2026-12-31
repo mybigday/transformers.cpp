@@ -45,6 +45,18 @@ const run = async (dir: string) => {
   check(first.value?.at(-1).finish_reason === 'cancelled', 'the run that is stopped')
   check(waiting.reason?.name === 'AbortError', 'the run that waits')
 
+  const kept = { ...options, reuse_cache: true }
+  const expected = String((await generate('w1 w2 w3 w4', kept)).ids)
+  const saved = await generate.saveCache()
+  await generate.saveCache({ path: `${dir}/saved.safetensors` })
+  for (const cache of [saved, { $file: `${dir}/saved.safetensors` }]) {
+    await generate.loadCache(cache)
+    const again = await generate('w1 w2 w3 w4', kept)
+    check(again.cached_tokens === 3 && String(again.ids) === expected, `a cache for later: ${again.cached_tokens} ${again.ids}`)
+  }
+  await generate.clearCache()
+  await rejects(() => generate.saveCache(), /no cache to save/)
+
   await rejects(() => model.text('nope.json'), /nope\.json/)
   await rejects(() => runtime.open(`${dir}/nope.gtuf`), /nope\.gtuf/)
   await rejects(async () => runtime.registerProvider('Nope', '/nope/libnope.so'), /nope/)

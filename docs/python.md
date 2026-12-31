@@ -57,6 +57,20 @@ speak("Hello there.", speaker=speaker)  # or speaker=Path("amy.speaker")
 
 A speaker is for the model that made it, in any dtype.
 
+## Keep what was computed
+
+```python
+generate = pipeline("text-generation", "/models/SmolLM2-135M-Instruct-ONNX")
+generate(instructions, reuse_cache=True, max_new_tokens=1)
+generate.save_cache("instructions.safetensors")  # or, without a path, returns bytes
+
+# later, or in another process
+generate.load_cache("instructions.safetensors")  # or the bytes
+generate(instructions + question, reuse_cache=True)["cached_tokens"]  # computes only what is new
+```
+
+With `reuse_cache`, a pipeline keeps the cache of the last prompt, and `clear_cache()` frees it. [Save a cache to a file](text-generation.md#save-a-cache-to-a-file) says what such a file has in it, and which prompts it cannot be made for.
+
 ## The runtime
 
 The package uses the library of [onnxruntime](https://pypi.org/project/onnxruntime/) 1.31 or later when it is installed, or that of [ai-edge-litert](https://pypi.org/project/ai-edge-litert/) for `runtime="litert"`. A `Runtime` takes another one, and loads execution providers that are libraries of their own:

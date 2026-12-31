@@ -35,7 +35,4 @@ struct DecoderCache::Saved {
     std::map<std::string, safetensors::Place> places;
 };
 
-// `checkpoints` and `ids` as in Saved.
-void write_decoder_cache(const std::filesystem::path & path, const std::string & model, const std::vector<int64_t> & ids, const std::vector<size_t> & checkpoints, std::vector<CachePart> parts);
-
 } // namespace transformers

@@ -17,6 +17,9 @@ export async function native(options: RuntimeOptions) {
   same<typeof chunks, { text: string; timestamp: [number, number] }[] | undefined>(true)
   const many = await transcribe([{ $file: 'a.wav' }, { data: new Float32Array(1), sampling_rate: 16000 }])
   same<(typeof many)[number]['text'], string>(true)
+  await transcribe({ $file: 'a.wav' }, { num_beams: 4, hotwords: ['Ravenscourt'], hotwords_score: 2 })
+  // @ts-expect-error
+  await transcribe({ $file: 'a.wav' }, { hotwords: 'Ravenscourt' })
   // @ts-expect-error
   await transcribe('a.wav')
   // @ts-expect-error
@@ -45,6 +48,19 @@ export async function native(options: RuntimeOptions) {
   // @ts-expect-error
   transcribe.createSpeaker({ $file: 'a.wav' })
 
+  const chat = await model.pipeline('text-generation')
+  const { cached_tokens } = await chat('Hello', { reuse_cache: true })
+  same<typeof cached_tokens, number | undefined>(true)
+  const cache = await chat.saveCache()
+  same<typeof cache, Uint8Array>(true)
+  const written = await chat.saveCache({ path: 'a.safetensors' })
+  same<typeof written, void>(true)
+  await chat.loadCache(cache)
+  await chat.loadCache({ $file: 'a.safetensors' })
+  await chat.clearCache()
+  // @ts-expect-error
+  transcribe.saveCache()
+
   // Names that a program may write itself
   const any: Pipeline = transcribe
   const given: FileInput = { $file: 'a.wav' }
@@ -64,7 +80,7 @@ interface MyMessage {
 
 export async function page(image: ImageData, mine: MyMessage[]) {
   const model = await (await web({ ort })).open('a.gtuf', { fetch: { headers: {} } })
-  const chat = await model.pipeline('text-generation', { providers: ['webgpu', { name: 'webnn', deviceType: 'gpu' }] })
+  const chat = await model.pipeline('text-generation', { providers: ['webgpu', { name: 'webnn', deviceType: 'gpu' }], intra_op_threads: 2 })
   const one = await chat(mine, { max_new_tokens: 8, reuse_cache: true })
   same<typeof one.text, string>(true)
   same<typeof one.message, Message | undefined>(true)
@@ -73,6 +89,11 @@ export async function page(image: ImageData, mine: MyMessage[]) {
   await chat({ messages: mine, tools: [{ type: 'function' }], add_generation_prompt: true })
   // @ts-expect-error
   await chat(mine, { max_new_tokenz: 8 })
+  await chat.loadCache(await chat.saveCache())
+  // @ts-expect-error: there are no files
+  await chat.saveCache({ path: 'a.safetensors' })
+  // @ts-expect-error: there are no files
+  await chat.loadCache({ $file: 'a.safetensors' })
 
   const detect = await model.pipeline('object-detection')
   const [first] = await detect(image, { threshold: 0.5 })

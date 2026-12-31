@@ -6,6 +6,7 @@
 #include "utils/safetensors.h"
 
 #include <cstring>
+#include <optional>
 #include <utility>
 
 namespace transformers {
@@ -29,26 +30,34 @@ std::vector<int64_t> integers_of(const DecoderCache::Saved & saved, const char *
 
 } // namespace
 
-void write_decoder_cache(const std::filesystem::path & path, const std::string & model, const std::vector<int64_t> & ids, const std::vector<size_t> & checkpoints, std::vector<CachePart> parts) {
-    const auto add = [&](const char * name, std::vector<int64_t> values) {
+// Gives the file to `add` part by part, after its size to `begin`.
+void DecoderCache::write(const std::function<void(size_t size)> & begin, const std::function<void(const void * data, size_t size)> & add) const {
+    if (saved_) throw Error("the cache was loaded from a file and not used since, so there is nothing new to save");
+    if (!state_ || state_->length == 0) throw Error("the cache is empty, so it cannot be saved");
+    std::vector<size_t> checkpoints;
+    auto                parts    = state_->parts(checkpoints);
+    const auto          integers = [&](const char * name, std::vector<int64_t> values) {
         const Shape shape{ static_cast<int64_t>(values.size()) };
         parts.push_back({ name, DType::i64, shape, [shape, values = std::move(values)] { return Tensor::from(DType::i64, shape, values); } });
     };
-    add(kIds, ids);
-    add(kCheckpoints, { checkpoints.begin(), checkpoints.end() });
+    integers(kIds, state_->ids[0]);
+    integers(kCheckpoints, { checkpoints.begin(), checkpoints.end() });
 
     std::vector<safetensors::Entry> entries;
-    for (const auto & part : parts) entries.push_back({ part.name, part.dtype, part.shape });
-    const std::string header = safetensors::header({ { "format", kFormat }, { "model", model } }, entries);
+    size_t                          size = 0;
+    for (const auto & part : parts) {
+        entries.push_back({ part.name, part.dtype, part.shape });
+        size += element_count(part.shape) * dtype_size(part.dtype);
+    }
+    const std::string header = safetensors::header({ { "format", kFormat }, { "model", state_->model->identity() } }, entries);
 
-    AtomicFile file(path, true); // it tells what was said
-    file.write(header.data(), header.size());
+    begin(header.size() + size);
+    add(header.data(), header.size());
     for (const auto & part : parts) {
         const Tensor tensor = part.read();
         if (tensor.shape() != part.shape || tensor.dtype() != part.dtype) throw Error("the cache '" + part.name + "' has another shape than expected");
-        if (tensor.count()) file.write(tensor.data(), tensor.bytes());
+        if (tensor.count()) add(tensor.data(), tensor.bytes());
     }
-    file.commit();
 }
 
 Tensor DecoderCache::Saved::tensor(const std::string & name, DType dtype, const Shape & shape) const {
@@ -64,18 +73,24 @@ Tensor DecoderCache::Saved::tensor(const std::string & name, DType dtype, const 
 }
 
 void DecoderCache::save(const std::filesystem::path & path) const {
-    if (saved_) throw Error("the cache was loaded from a file and not used since, so there is nothing new to save");
-    if (!state_ || state_->length == 0) throw Error("the cache is empty, so it cannot be saved");
-    std::vector<size_t> checkpoints;
-    auto                parts = state_->parts(checkpoints);
-    write_decoder_cache(path, state_->model->identity(), state_->ids[0], checkpoints, std::move(parts));
+    std::optional<AtomicFile> file;
+    write([&](size_t) { file.emplace(path, true); }, [&](const void * data, size_t size) { file->write(data, size); }); // only for the owner: it tells what was said
+    file->commit();
 }
 
-std::shared_ptr<DecoderCache> DecoderCache::load(const std::filesystem::path & path) {
+std::string DecoderCache::bytes() const {
+    std::string out;
+    write([&](size_t size) { out.reserve(size); }, [&](const void * data, size_t size) { out.append(static_cast<const char *>(data), size); });
+    return out;
+}
+
+std::shared_ptr<DecoderCache> DecoderCache::load(const std::filesystem::path & path) { return load(open_file(path)); }
+
+std::shared_ptr<DecoderCache> DecoderCache::load(BlobPtr file) {
     auto out    = std::make_shared<DecoderCache>();
     out->saved_ = std::make_unique<Saved>();
     Saved & s   = *out->saved_;
-    s.file      = open_file(path);
+    s.file      = std::move(file);
     try {
         auto [metadata, places] = safetensors::contents(*s.file);
         if (metadata["format"] != kFormat) throw Error("the file is not one of DecoderCache::save(), or of another version");

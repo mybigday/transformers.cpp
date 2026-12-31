@@ -61,6 +61,20 @@ await speak('Hello there.', { speaker })
 
 `speaker` is a `Uint8Array` with the contents of a file, so it can be stored anywhere and used later, by the same model in any dtype. Nothing has to be released. In Node.js and React Native, `createSpeaker(recording, { path })` writes the file as well, and `{ speaker: { $file: path } }` reads it. On the Web, voices that are recordings, such as `default` of Chatterbox, cannot be chosen by name: decode them, and use `createSpeaker()` or `speaker_audio`.
 
+## Keep what was computed
+
+```js
+const generate = await model.pipeline('text-generation')
+await generate(instructions, { reuse_cache: true, max_new_tokens: 1 })
+await generate.saveCache({ path: 'instructions.safetensors' }) // or, without a path, returns a Uint8Array
+
+// later, or in another process
+await generate.loadCache({ $file: 'instructions.safetensors' }) // or the Uint8Array
+const { cached_tokens } = await generate(instructions + question, { reuse_cache: true }) // computes only what is new
+```
+
+With `reuse_cache`, a pipeline keeps the cache of the last prompt, and `cached_tokens` says how much of the new one it had. `clearCache()` frees it. A program with several chats can save the cache of one and load that of another. On the Web there are only the bytes. [Save a cache to a file](text-generation.md#save-a-cache-to-a-file) says what such a file has in it, and which prompts it cannot be made for.
+
 ## The runtime
 
 In Node.js and Electron the package uses the library of [onnxruntime-node](https://www.npmjs.com/package/onnxruntime-node) 1.31 or later when it is installed. Both can be used in one process, as the library is loaded only once. `onnxruntime-node` has none for macOS on x64, so there you give the path of one as `library`.

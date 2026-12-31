@@ -244,6 +244,8 @@ export interface TextGenerationOutput {
   text: string
   ids: number[]
   prompt_tokens: number
+  /** With reuse_cache: how many of them the cache had already */
+  cached_tokens?: number
   finish_reason: FinishReason
   /** For chats: to be added to the messages */
   message?: Message
@@ -426,17 +428,34 @@ interface Speakers<File, SpeakerOptions> {
   createSpeaker(recording: RawAudio | File, options?: SpeakerOptions): Promise<Uint8Array>
 }
 
+interface Caches<File> {
+  /**
+   * What `reuse_cache` keeps, as a file: of long instructions that many chats begin with, for example. It is large, has the text in it,
+   * and is for this model only, in the same dtype. Rejects for prompts with images or audio.
+   */
+  saveCache(): Promise<Uint8Array>
+  /** Writes it to a file instead, without a copy in memory */
+  saveCache(options: [File] extends [never] ? never : { path: string }): Promise<void>
+  /** Takes one that was saved, for the next call with `reuse_cache`. That one rejects when it is of another model. */
+  loadCache(cache: Uint8Array | ([File] extends [never] ? never : { $file: string })): Promise<void>
+  /** Frees it */
+  clearCache(): Promise<void>
+}
+
 /**
  * A function that runs a task. `Shared` are options that all tasks of a binding have, and `SpeakerOptions` those of createSpeaker().
- * Only voice activity detection has stream(), and only text to audio createSpeaker(), so these are optional when the task is `any`.
+ * Only voice activity detection has stream(), only text to audio createSpeaker(), and only tasks with `reuse_cache` saveCache() and the
+ * like, so these are optional when the task is `any`.
  */
 export type PipelineOf<T extends Task, File = never, Shared = {}, SpeakerOptions = {}> = Run<Tasks<File>[T]['input'], Tasks<File>[T]['options'] & Shared, Tasks<File>[T]['output']> & {
   /** Frees it, when nothing runs any more */
   release(): Promise<void>
 } & (string extends T
-    ? Partial<Streams & Speakers<File, SpeakerOptions>>
+    ? Partial<Streams & Speakers<File, SpeakerOptions> & Caches<File>>
     : [T] extends ['voice-activity-detection']
       ? Streams
       : [T] extends ['text-to-audio']
         ? Speakers<File, SpeakerOptions>
-        : {})
+        : [T] extends ['text-generation' | 'image-text-to-text' | 'audio-text-to-text' | 'any-to-any']
+          ? Caches<File>
+          : {})

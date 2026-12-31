@@ -55,6 +55,8 @@ export interface PipelineOptions extends SessionOptions {
   subfolder?: string
   /** The dtype of single graphs, by file name without the suffix */
   graph_dtypes?: Record<string, string>
+  /** Of LiteRT.js on the CPU. onnxruntime-web has `ort.env.wasm.numThreads` */
+  intra_op_threads?: number
   /** Other opened models that this one needs */
   parts?: Record<string, Model>
 }

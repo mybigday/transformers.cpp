@@ -1,6 +1,6 @@
 // The Node.js binding with small graphs: npm run build:node && npm run test:node
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -97,6 +97,74 @@ test('errors', async () => {
   const once = await model.pipeline('text-generation')
   await once.release()
   await assert.rejects(once('w1'), /released/)
+})
+
+test('a cache for later', async () => {
+  const kept = { ...options, reuse_cache: true }
+  const long = 'w1 w2 w3 w4 w5 w6'
+  const other = await runtime.open(dir)
+  const [one, two] = [await model.pipeline('text-generation', { providers: [provider] }), await other.pipeline('text-generation', { providers: [provider] })]
+  assert.equal((await one(long, options)).cached_tokens, undefined)
+  await assert.rejects(one.saveCache(), /no cache to save/)
+  const first = await one(long, kept)
+  assert.equal(first.cached_tokens, 0)
+  const file = join(dir, '快取.safetensors')
+  if (provider === 'CPU') {
+    const bytes = await one.saveCache()
+    assert.ok(bytes instanceof Uint8Array)
+    assert.equal(await one.saveCache({ path: file }), undefined)
+    assert.deepEqual(readFileSync(file), Buffer.from(bytes))
+    for (const saved of [bytes, { $file: file }]) {
+      await two.loadCache(saved)
+      if (saved === bytes) bytes.slice().forEach((_, i) => (bytes[i] = 0)) // it is not needed any more
+      const again = await two(`${long} w7`, kept)
+      assert.equal(again.cached_tokens, 6)
+      assert.deepEqual(again.ids, (await one(`${long} w7`, options)).ids)
+    }
+    await assert.rejects(two.loadCache(new Uint8Array(20)), /cannot load the cache/)
+    assert.equal((await two(`${long} w7`, kept)).cached_tokens, 6) // that before is still there
+  }
+  await assert.rejects(two.loadCache('text'), /a cache is/)
+  await one.clearCache()
+  assert.equal((await one(long, kept)).cached_tokens, 0)
+  for (const p of [one, two]) await p.release()
+  await other.close()
+})
+
+test('a cache of another model', { skip: provider !== 'CPU' }, async () => {
+  const repo = join(dir, 'other')
+  mkdirSync(join(repo, 'onnx'), { recursive: true })
+  for (const name of ['config.json', 'tokenizer.json', 'tokenizer_config.json']) cpSync(join(dir, name), join(repo, name))
+  cpSync(join(here, '../fixtures/generation/shared.onnx'), join(repo, 'onnx/model.onnx'))
+  const other = await runtime.open(repo)
+  const wrong = await other.pipeline('text-generation', { providers: [provider] })
+  await generate('w1 w2 w3', { ...options, reuse_cache: true })
+  await wrong.loadCache(await generate.saveCache())
+  await assert.rejects(wrong('w1 w2 w3', { ...options, reuse_cache: true }), /another model/)
+  await wrong.clearCache()
+  await wrong('w1 w2 w3', { ...options, reuse_cache: true })
+  await wrong.release()
+  await other.close()
+})
+
+test('speech recognition gets its options', async () => {
+  const repo = join(dir, 'ctc')
+  mkdirSync(join(repo, 'onnx'), { recursive: true })
+  cpSync(join(here, '../fixtures/speech/ctc.onnx'), join(repo, 'onnx/model.onnx'))
+  const json = (name, value) => writeFileSync(join(repo, name), JSON.stringify(value))
+  json('config.json', { model_type: 'wav2vec2', architectures: ['Wav2Vec2ForCTC'], pad_token_id: 0 })
+  json('preprocessor_config.json', { feature_extractor_type: 'Wav2Vec2FeatureExtractor', sampling_rate: 16000, do_normalize: false })
+  json('tokenizer.json', { added_tokens: [], decoder: { type: 'CTC', pad_token: '_', word_delimiter_token: '|', cleanup: false }, model: { type: 'WordLevel', unk_token: '_', vocab: { _: 0, a: 1, b: 2, '|': 3 } } })
+  const speech = await runtime.open(repo)
+  const transcribe = await speech.pipeline('automatic-speech-recognition', { providers: [provider] })
+  const audio = { data: Float32Array.from([1, 0, 2].flatMap((id) => [0, 1, 2, 3].map((i) => Number(i === id)))), sampling_rate: 16000 }
+  assert.equal((await transcribe(audio, { num_beams: 1, hotwords: [], hotwords_score: 2 })).text, 'ab')
+  await assert.rejects(transcribe(audio, { hotwords: ['ab'] }), /does not support hotwords/)
+  await assert.rejects(transcribe(audio, { num_beams: 2 }), /no beam search/)
+  await assert.rejects(transcribe(audio, { hotwords: 'ab' }), /array/)
+  await assert.rejects(transcribe.saveCache(), /automatic-speech-recognition has no cache/)
+  await transcribe.release()
+  await speech.close()
 })
 
 test('voices by name, and speakers', async () => {

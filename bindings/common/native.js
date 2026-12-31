@@ -109,6 +109,9 @@ function makePipeline(native, handle) {
   const call = (input, options = {}) => next(() => run(input, options))
   return Object.assign(call, {
     createSpeaker: (recording, { path, signal } = {}) => call(recording, { create_speaker: true, path, signal }),
+    saveCache: async ({ path } = {}) => (await call([], { save_cache: true, path }))[0],
+    loadCache: async (cache) => void (await call([], { load_cache: cache })),
+    clearCache: async () => void (await call([], { clear_cache: true })),
     stream: async (sampling_rate, options = {}) => makeStream(native, native.openStream(handle, sampling_rate, JSON.stringify(options))),
     release: () => next(() => native.releasePipeline(handle)),
   })

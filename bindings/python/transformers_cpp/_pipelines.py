@@ -311,6 +311,25 @@ class Pipeline(_Handle):
             raise TypeError("only text-to-audio has speakers")
         return self._run(Path(recording) if isinstance(recording, str) else recording, None, None, stop, {"create_speaker": True}).tobytes()
 
+    def save_cache(self, path: PathOrString | None = None) -> bytes | None:
+        """What the option `reuse_cache` keeps, as a file: of long instructions that many chats begin with, for example.
+
+        With `path` it is written there, without a copy in memory. It is large, has the text in it, and is for this model only, in the
+        same dtype. Raises an Error for prompts with images or audio.
+        """
+        if path is None:
+            return self._run([], None, None, None, {"save_cache": True})[0].tobytes()
+        self._run([], None, None, None, {"save_cache": True, "path": os.fspath(path)})
+        return None
+
+    def load_cache(self, cache: bytes | PathOrString) -> None:
+        """Takes one that was saved, for the next call with `reuse_cache`. That one raises an Error when it is of another model."""
+        self._run([], None, None, None, {"load_cache": Path(cache) if isinstance(cache, str) else cache})
+
+    def clear_cache(self) -> None:
+        """Frees what `reuse_cache` keeps."""
+        self._run([], None, None, None, {"clear_cache": True})
+
     def _run(self, inputs, files_of, on_text, stop, options):
         batch = isinstance(inputs, (list, tuple)) and not _is_chat(inputs)
         data: list[np.ndarray] = []

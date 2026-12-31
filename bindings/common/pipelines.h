@@ -39,6 +39,10 @@ public:
     /// `inputs` is a JSON array, and so is what it returns. Not to be called from several threads at once. With the option
     /// "create_speaker" of text to audio, the inputs are recordings, and each output is {"$data"}: a file for the option "speaker".
     /// "path" also writes it there.
+    ///
+    /// Tasks with the option "reuse_cache" keep one cache, and these options are for it, without inputs: "save_cache": true returns
+    /// {"$data"}, or nothing with "path", where it is written instead; "load_cache" is {"$data", "size"} or {"$file"}, and what it has
+    /// must be of the same model; "clear_cache": true frees it. The outputs of "reuse_cache" have "cached_tokens".
     virtual Ordered run(const Ordered & inputs, const nlohmann::json & options, Objects & objects) = 0;
 
     /// For voice activity detection; other tasks throw.
