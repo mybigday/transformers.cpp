@@ -22,6 +22,15 @@ auto out = transcribe->run(Audio{ samples, 16000 }, o); // mono, -1 to 1, at the
 | Parakeet TDT, Zipformer and Zapformer transducers | the same | overlapping windows, decoded as one |
 | streaming Zipformer transducer | the same | as it comes |
 
+`num_beams` searches for the best text among several, which takes longer and makes fewer mistakes. It works for models that generate text, unless their decoder takes one sequence only, and for transducers. `hotwords` makes names and other words more likely that the model would not expect:
+
+```cpp
+o.num_beams = 4;
+o.hotwords  = { "Kubernetes", "BRICKS" }; // as they should be written
+```
+
+A higher `hotwords_score` finds more of them, but also some that nobody said, and from about 3 on Whisper can repeat them without end.
+
 There is no retry at a higher temperature. `LoadOptions::graph_dtypes` gives single graphs another dtype, for example `{ { "decoder_model_merged", "q4" } }`.
 
 ## Voice activity detection

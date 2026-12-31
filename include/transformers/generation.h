@@ -25,6 +25,9 @@ public:
 
     /// `ids` are the prompt and what has been generated so far.
     virtual void process(const std::vector<int64_t> & ids, float * logits, size_t count) = 0;
+
+    /// Whether the same `ids` always lead to the same changes, whatever came before. Only then it works with num_beams.
+    virtual bool only_looks_at_ids() const { return false; }
 };
 
 struct GenerationContext {
@@ -49,7 +52,7 @@ struct GenerationOptions {
 
     /// @name Beam search
     /// Goes on with the most likely texts so far, and takes the best one in the end. It cannot be combined
-    /// with do_sample or logits_processors, and shows no text before it is done.
+    /// with do_sample or with logits_processors that keep state, such as a grammar, and shows no text before it is done.
     /// @{
     enum class EarlyStopping {
         no,    ///< ends when no better text is likely

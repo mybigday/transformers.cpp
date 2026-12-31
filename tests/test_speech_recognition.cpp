@@ -3,6 +3,8 @@
 #include "check.h"
 #include "fake_backend.h"
 #include "math/quantize.h"
+#include "models/common/hotwords.h"
+#include "models/common/transducer_beam_search.h"
 #include "nlohmann/json.hpp"
 #include "pipeline/speech/transcript.h"
 #include "pipeline/speech/join_parts.h"
@@ -15,6 +17,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <random>
 
 namespace fs = std::filesystem;
 using namespace transformers;
@@ -356,6 +359,148 @@ void test_offline_transducer(const fs::path & dir) {
     o.language                 = "";
     const auto out             = make(dir / "rnnt", config, features, graphs)->run(audio, o);
     CHECK(out.text == "one two three one." && out.language == "zh-Hant" && language == 2 && seen[1] == 0);
+
+    // The options reach the search
+    const auto p  = make(dir / "beams", config, features, graphs);
+    o.num_beams   = 4;
+    o.hotwords       = { "one", "none of its letters" };
+    o.hotwords_score = 100;
+    CHECK(p->run(audio, o).text.find("one one one") == 0);
+    o.num_beams = 1;
+    CHECK_ERROR(p->run(audio, o), "num_beams must be more than 1");
+}
+
+void test_hotwords() {
+    const Hotwords words({ { 1, 2, 3 }, { 2, 4 }, { 5 }, { 1, 2, 3, 6, 7 } }, 2);
+    const auto     worth = [&](const std::vector<int64_t> & text) { // what each token got, and the end
+        std::vector<float> out;
+        Hotwords::State    state = 0;
+        for (const int64_t id : text) {
+            std::vector<float> scores(9, 10);
+            words.add(state, scores.data(), scores.size(), 0);
+            CHECK(scores[0] == 10);
+            out.push_back(scores[static_cast<size_t>(id)] - 10);
+            state = words.next(state, id);
+        }
+        out.push_back(-words.unfinished(state));
+        return out;
+    };
+    using Out = std::vector<float>;
+    CHECK(worth({ 1, 2, 3 }) == Out({ 2, 2, 2, 0 }) && worth({ 5, 5 }) == Out({ 2, 2, 0 }));
+    CHECK(worth({ 1, 2, 8 }) == Out({ 2, 2, -4, 0 }) && worth({ 1, 2 }) == Out({ 2, 2, -4 }));
+    CHECK(worth({ 1, 2, 4 }) == Out({ 2, 2, 0, 0 }));          // the 2 begins the other phrase
+    CHECK(worth({ 1, 1, 2 }) == Out({ 2, 0, 2, -4 }));
+    CHECK(worth({ 1, 2, 3, 6, 8 }) == Out({ 2, 2, 2, 2, -2, 0 })); // only what follows the whole phrase is lost
+    CHECK(Hotwords().empty() && Hotwords().next(0, 1) == 0 && Hotwords().unfinished(0) == 0);
+
+    std::vector<std::string> asked;
+    std::string              letters;
+    const auto               ask = [&](const std::string & word) {
+        asked.clear();
+        Task::Options o;
+        o.hotwords = { word };
+        make_hotwords(o, [&](const std::string & text) {
+            asked.push_back(text);
+            return Hotwords::Ids(letters.empty() || text.find(letters) != std::string::npos ? 1 : 0, 1);
+        });
+        return asked;
+    };
+    using Texts = std::vector<std::string>;
+    CHECK(ask(" bricks ") == Texts({ " bricks", " Bricks" }) && ask("BRICKS") == Texts({ " BRICKS" }) && ask("").empty());
+    CHECK(ask("\u00e9t\u00e9") == Texts({ " \u00e9t\u00e9", " \u00c9t\u00e9" }) && ask("\u4eca\u5929") == Texts({ " \u4eca\u5929", "\u4eca\u5929" }));
+    letters = "BRICKS";
+    CHECK(ask("Bricks").back() == " BRICKS");
+    letters = "bricks";
+    CHECK(ask("Bricks").back() == " bricks");
+}
+
+// Scores that depend on the frame and the last two tokens.
+class RandomSteps final : public TransducerSteps {
+public:
+    RandomSteps(uint32_t seed, size_t durations) : seed_(seed), durations_(durations) {}
+    PredictionPtr after(const Prediction & text, int64_t token) override { return std::make_shared<Prediction>(Prediction{ { text.before[1], token }, nullptr, {} }); }
+    void          score(size_t frame, const Prediction & text, Scores & out) override {
+        std::seed_seq  seeds{ seed_, static_cast<uint32_t>(frame), static_cast<uint32_t>(text.before[0]), static_cast<uint32_t>(text.before[1]) };
+        std::mt19937   random(seeds);
+        const auto     fill = [&](std::vector<float> & x, size_t n) {
+            x.clear();
+            for (size_t i = 0; i < n; ++i) x.push_back(static_cast<float>(random() % 4000) / 1000);
+        };
+        fill(out.tokens, 3);
+        fill(out.durations, durations_);
+    }
+
+private:
+    uint32_t seed_;
+    size_t   durations_;
+};
+
+// With enough beams the search finds the text that is best over all ways to it.
+void test_transducer_beam_search() {
+    using Ids                            = std::vector<int64_t>;
+    constexpr size_t               kMost = 1, kFrames = 4;
+    const AlignedSpeechModel::Clock clock{ 0, 1, 100 };
+    const auto                     start = std::make_shared<TransducerSteps::Prediction>(TransducerSteps::Prediction{ { 0, 0 }, nullptr, {} });
+    size_t                         changed = 0;
+    for (uint32_t seed = 0; seed < 60; ++seed) {
+        for (const std::vector<size_t> & durations : { std::vector<size_t>{}, std::vector<size_t>{ 0, 1, 2 } }) {
+            for (const bool biased : { false, true }) {
+                RandomSteps    steps(seed, durations.size());
+                const Hotwords words = biased ? Hotwords({ { 1, 2, 1 }, { 2, 2 } }, 1.5) : Hotwords();
+                std::map<Ids, double> all;
+                std::function<void(size_t, size_t, Ids, double, Hotwords::State)> visit = [&](size_t t, size_t round, Ids text, double score, Hotwords::State state) {
+                    if (t >= kFrames) {
+                        all[text] += std::exp(score - words.unfinished(state));
+                        return;
+                    }
+                    if (round > kMost) return visit(t + 1, 0, text, score, state);
+                    TransducerSteps::Scores s;
+                    const auto              last = [&](size_t back) { return text.size() < back ? int64_t(0) : text[text.size() - back]; };
+                    steps.score(t, { { last(2), last(1) }, nullptr, {} }, s);
+                    const auto normal = [](std::vector<float> & x) {
+                        double sum = 0;
+                        for (const float v : x) sum += std::exp(static_cast<double>(v));
+                        for (float & v : x) v -= static_cast<float>(std::log(sum));
+                    };
+                    normal(s.tokens);
+                    normal(s.durations);
+                    words.add(state, s.tokens.data(), 3, 0);
+                    for (int64_t id = 0; id < 3; ++id) {
+                        Ids next = text;
+                        if (id) next.push_back(id);
+                        const auto to = id ? words.next(state, id) : state;
+                        for (size_t d = 0; d < std::max<size_t>(1, durations.size()); ++d) {
+                            const size_t go = durations.empty() ? 1 : durations[d];
+                            if (id == 0 && go == 0) continue;
+                            visit(t + go, go ? 0 : round + 1, next, score + s.tokens[static_cast<size_t>(id)] + (durations.empty() ? 0 : s.durations[d]), to);
+                        }
+                    }
+                };
+                visit(0, 0, {}, 0, 0);
+                const Ids best = std::max_element(all.begin(), all.end(), [](const auto & a, const auto & b) { return a.second < b.second; })->first;
+
+                const auto search = [&](size_t beams, size_t at_a_time) {
+                    TransducerBeamSearch s(steps, { beams, 0, durations, kMost, words }, start);
+                    std::vector<AlignedSpeechModel::Token> out;
+                    for (size_t t = 0; t < kFrames; t += at_a_time) s.decode(t, std::min(kFrames, t + at_a_time), clock, out);
+                    s.finish(out);
+                    return out;
+                };
+                const auto ids = [](const std::vector<AlignedSpeechModel::Token> & tokens) {
+                    Ids out;
+                    for (const auto & t : tokens) out.push_back(t.id);
+                    return out;
+                };
+                CHECK(ids(search(5000, kFrames)) == best);
+                changed += ids(search(1, kFrames)) != best;
+                // In parts it is the same, with few beams too.
+                const auto whole = search(3, kFrames), parts = search(3, 1);
+                CHECK(ids(whole) == ids(parts));
+                for (size_t i = 0; i < whole.size(); ++i) CHECK(whole[i].start == parts[i].start && whole[i].end == parts[i].end && (i == 0 || whole[i].start >= whole[i - 1].start));
+            }
+        }
+    }
+    CHECK(changed > 40);
 }
 
 // Whisper with fixed shapes and whole numbers, as for NPUs: 8 places, of which the newest token has the last one. The
@@ -530,6 +675,8 @@ int main() {
     test_tdt(tmp.path / "tdt");
     test_zipformer(tmp.path / "zipformer");
     test_offline_transducer(tmp.path / "offline_transducer");
+    test_hotwords();
+    test_transducer_beam_search();
     test_static_whisper(tmp.path / "whisper");
     test_matching(tmp.path / "matching");
     test_quantize<uint8_t>();

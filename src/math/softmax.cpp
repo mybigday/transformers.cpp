@@ -1,7 +1,10 @@
 #include "math/softmax.h"
 
+#include "math/kernels.h"
+
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace transformers::math {
@@ -16,6 +19,18 @@ std::vector<float> softmax(const float * logits, size_t count, size_t stride) {
     const auto by = static_cast<float>(1 / sum);
     for (float & x : out) x *= by;
     return out;
+}
+
+void log_softmax(float * x, size_t n, std::vector<double> & blocks) {
+    const Kernels & kernels = *available_kernels().front();
+    const float     high    = kernels.max(x, n);
+    if (high == -std::numeric_limits<float>::infinity()) return;
+    blocks.assign((n + kBlock - 1) / kBlock, 0);
+    kernels.mass(x, n, high, blocks.data());
+    double mass = 0;
+    for (const double b : blocks) mass += b;
+    const auto total = static_cast<float>(high + std::log(mass));
+    for (size_t i = 0; i < n; ++i) x[i] -= total;
 }
 
 float sigmoid(float x) { return 1 / (1 + std::exp(-x)); }

@@ -270,13 +270,20 @@ struct AutomaticSpeechRecognition {
     };
 
     using Input = Audio; ///< of any length
-    /// Those of GenerationOptions are for models that generate text, such as Whisper.
+    /// Those of GenerationOptions are for models that generate text, such as Whisper. Transducers have num_beams too.
     struct Options : GenerationOptions {
         /// A code or an English name, such as "en" or "english", for models that have a choice. Empty: the model
         /// finds out.
         std::string language;
         std::string task; ///< "transcribe", or "translate" to English
         Timestamps  timestamps = Timestamps::none;
+
+        /// Names and other words that are likely, written as they should be. Each of their tokens gets `hotwords_score`
+        /// more, as a logarithm of the probability, but only when the whole phrase follows. What a model has no letters
+        /// for has no effect. Transducers need a beam search for this, with 4 beams if num_beams is not set. Not for
+        /// CTC models. With a high score, models that generate text may repeat the words.
+        std::vector<std::string> hotwords;
+        double                   hotwords_score = 1.5;
 
         /// Long audio is split into windows of this length, which overlap by the stride on both sides. 0: what
         /// suits the model. Whisper then begins each window where the last segment ended, which is more accurate.

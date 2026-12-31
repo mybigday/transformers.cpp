@@ -18,12 +18,14 @@ public:
 private:
     class Search;
 
-    size_t language_of(const std::string & wanted) const;
+    size_t        language_of(const std::string & wanted) const;
+    Hotwords::Ids tokens_of(const std::string & text, const std::vector<bool> & allowed) const;
 
-    std::string              name_;
-    Transducer               graphs_;
-    std::vector<std::string> languages_; // their codes, in the order of the model
-    std::string              default_;
+    std::string                      name_;
+    std::shared_ptr<const Tokenizer> tokenizer_;
+    Transducer                       graphs_;
+    std::vector<std::string>         languages_; // their codes, in the order of the model
+    std::string                      default_;
     size_t                   context_ = 0, most_ = 0;                 // tokens that the decoder sees, and that one frame can have
     int64_t                  blank_ = 0, shortest_ = 0, longest_ = 0; // a token, and frames of the features
     std::vector<size_t>      durations_;                              // in frames; none: a blank goes on by one

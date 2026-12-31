@@ -1,4 +1,5 @@
 #include "core/register.h"
+#include "models/common/hotwords.h"
 #include "models/common/speech_language.h"
 #include "math/attention_alignment.h"
 #include "math/kernels.h"
@@ -95,6 +96,7 @@ public:
     TimestampRules(size_t prompt, int64_t eos, int64_t no_timestamps, std::optional<size_t> latest)
         : prompt_(prompt), eos_(static_cast<size_t>(eos)), first_(static_cast<size_t>(no_timestamps) + 1), latest_(latest) {}
 
+    bool only_looks_at_ids() const override { return true; }
     void process(const std::vector<int64_t> & ids, float * logits, size_t count) override {
         if (first_ >= count || eos_ >= count) throw Error("the model has no timestamp tokens");
         const auto is_time = [&](size_t back) { return ids[ids.size() - back] >= static_cast<int64_t>(first_); };
@@ -200,7 +202,9 @@ public:
 private:
     class Transcription final : public Stream {
     public:
-        Transcription(Whisper & model, const AutomaticSpeechRecognition::Options & options) : model_(model), options_(options), generation_(options.with_defaults(model.defaults_)) {}
+        Transcription(Whisper & model, const AutomaticSpeechRecognition::Options & options) : model_(model), options_(options), generation_(options.with_defaults(model.defaults_)) {
+            add_hotwords(generation_, options, model.tokenizer_);
+        }
 
         // The tokens of `samples` of audio. With timestamps, each window begins where the last segment of the one before
         // ended. Tokens go to `on_tokens` when no later window can change them.

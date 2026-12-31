@@ -1,5 +1,6 @@
 #include "models/common/speech_language.h"
 #include "models/common/check_speech_options.h"
+#include "models/common/hotwords.h"
 #include "core/register.h"
 #include "math/ctc_alignment.h"
 #include "transformers/error.h"
@@ -50,7 +51,9 @@ private:
     class Generation final : public Stream {
     public:
         Generation(const CohereAsr & model, const AutomaticSpeechRecognition::Options & options, const std::string & language)
-            : model_(model), options_(options.with_defaults(model.defaults_)), prompt_(model.prompt(language)), language_(language), words_(options.timestamps != AutomaticSpeechRecognition::Timestamps::none) {}
+            : model_(model), options_(options.with_defaults(model.defaults_)), prompt_(model.prompt(language)), language_(language), words_(options.timestamps != AutomaticSpeechRecognition::Timestamps::none) {
+            add_hotwords(options_, options, model.tokenizer_);
+        }
 
         std::vector<Token> generate(const ValueMap & features, size_t, const OnTokens & on_tokens) override {
             // The frames that are only padding

@@ -318,6 +318,9 @@ int main() {
             return std::make_shared<Skip>();
         } };
         CHECK(p->run("ab", o).text == "cdeghi");
+        o.num_beams = 2;
+        CHECK_ERROR(p->run("ab", o), "keep state");
+        o.num_beams.reset();
         backend->output = "logits";
     }
 

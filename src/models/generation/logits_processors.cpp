@@ -35,6 +35,7 @@ struct Logits {
 template <typename F> class Function final : public LogitsProcessor {
 public:
     explicit Function(F f) : f_(std::move(f)) {}
+    bool only_looks_at_ids() const override { return true; }
     void process(const Ids & ids, float * logits, size_t count) override { f_(ids, Logits{ logits, count }); }
 
 private:

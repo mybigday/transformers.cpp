@@ -141,6 +141,10 @@ export interface SpeechRecognitionOptions extends GenerationOptions, TextOptions
   task?: 'transcribe' | 'translate'
   /** True is the same as "segment" */
   return_timestamps?: boolean | 'segment' | 'word'
+  /** Names and other words that are likely, written as they should be. Not for CTC models */
+  hotwords?: string[]
+  /** How much more likely each of their tokens is, as a logarithm; 1.5 */
+  hotwords_score?: number
   chunk_length_s?: number
   stride_length_s?: number
 }

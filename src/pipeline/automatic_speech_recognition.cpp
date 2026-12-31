@@ -80,6 +80,11 @@ private:
 
         Decoding                decoding(*tokenizer_, space_);
         std::vector<TimedToken> tokens;
+        const auto show = [&](size_t before) {
+            std::string added;
+            for (size_t i = before; i < tokens.size(); ++i) added += decoding.step(tokens[i].id);
+            text.add(added);
+        };
         const auto hear = [&](const Window & w) {
             const size_t frames = stream->encode(features_of(extract, silence ? longer : audio, w));
             // Without the length of a frame, the frames are evenly distributed over the audio.
@@ -90,9 +95,7 @@ private:
             for (size_t t = frame_at(w.keep_begin); t < end && !text.cancelled(); t += kFrames) {
                 const size_t before = tokens.size();
                 stream->decode(t, std::min(end, t + kFrames), clock, tokens);
-                std::string added;
-                for (size_t i = before; i < tokens.size(); ++i) added += decoding.step(tokens[i].id);
-                text.add(added);
+                show(before);
             }
         };
         try {
@@ -103,6 +106,11 @@ private:
             }
         } catch (const Cancelled &) {
             out.finish = FinishReason::cancelled;
+        }
+        if (!text.cancelled()) {
+            const size_t before = tokens.size();
+            stream->finish(tokens);
+            show(before);
         }
         text.add(decoding.finish());
         out.language = stream->language();

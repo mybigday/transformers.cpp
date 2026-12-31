@@ -333,6 +333,9 @@ public:
         /// another one. The last token can become longer.
         virtual void decode(size_t begin, size_t end, const Clock & clock, std::vector<Token> & tokens) = 0;
 
+        /// Adds the tokens that were not certain before the end of the audio, for models that search for the best text.
+        virtual void finish(std::vector<Token> & /*tokens*/) {}
+
         virtual std::string language() const { return {}; } ///< a code, for models that know it
     };
 
