@@ -136,12 +136,12 @@ private:
         if (durations.empty()) return blank ? 1 : 0;
         const Tensor steps = to_float(*joint_->value("duration_logits"));
         if (steps.count() != durations.size()) throw Error("the model does not return a score for each of its durations");
-        std::optional<size_t> best;
+        size_t best = durations.size();
         for (size_t i = 0; i < durations.size(); ++i) {
             if (blank && durations[i] == 0) continue;
-            if (!best || steps.as<float>()[i] > steps.as<float>()[*best]) best = i;
+            if (best == durations.size() || steps.as<float>()[i] > steps.as<float>()[best]) best = i;
         }
-        return durations[*best];
+        return durations.at(best);
     }
 
     void predict() {
