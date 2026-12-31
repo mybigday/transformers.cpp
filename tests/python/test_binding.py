@@ -256,8 +256,6 @@ def test_a_cache_for_later(runtime, model, generate, tmp_path):
             generate(long, cache=StaticCache())
         with pytest.raises(TypeError, match="must be an AutoCache"):
             generate(long, cache={})
-        with pytest.raises(Error, match="no option reuse_cache"):
-            generate(long, reuse_cache=True)
 
         # Another call cannot have it at the same time, and its own on_text neither.
         failed = []

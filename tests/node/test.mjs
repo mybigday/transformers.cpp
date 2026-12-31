@@ -127,7 +127,6 @@ test('caches', async () => {
   assert.deepEqual([a.reused, b.length > 0], [6, true])
   await assert.rejects(generate(long, { ...options, cache: {} }), /must be an AutoCache/)
   await assert.rejects(generate([long, long], { ...options, cache: a }), /one text at a time/)
-  await assert.rejects(generate(long, { ...options, reuse_cache: true }), /no option reuse_cache/)
   // release() comes after the calls that wait for it.
   const waiting = [generate(long, { ...options, cache: b }), generate(`${long} w7`, { ...options, cache: b })]
   await b.release()

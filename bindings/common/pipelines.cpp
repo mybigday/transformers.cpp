@@ -174,7 +174,6 @@ void options_of(const json & j, const Call & call, TextGeneration::Options & o) 
     set(j, "stop_strings", o.stop_strings);
     set(j, "response_template", o.response_template);
     if (const int callback = j.value("on_text", 0)) o.on_token = [callback, &objects = call.objects](const TextGeneration::Token & t) { return t.text.empty() || objects.on_text(callback, t.input, t.text); };
-    if (j.contains("reuse_cache")) throw Error("there is no option reuse_cache any more: make an AutoCache, and give it to each call as the option cache");
 }
 void options_of(const json & j, const Call & call, AnyToAny::Options & o) {
     options_of(j, call, static_cast<TextGeneration::Options &>(o));
