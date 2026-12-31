@@ -8,6 +8,7 @@ namespace transformers::generation {
 size_t length_limit(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options);
 
 // The most likely text by the beam search of transformers.
-Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options, DecoderCache & cache, const ValueMap & context);
+Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options, DecoderCache & cache, const ValueMap & context,
+                      const std::shared_ptr<const Tokenizer> & tokenizer);
 
 } // namespace transformers::generation

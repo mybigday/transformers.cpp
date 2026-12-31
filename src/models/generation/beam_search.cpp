@@ -1,6 +1,6 @@
 #include "models/generation/beam_search.h"
 
-#include "math/kernels.h"
+#include "math/softmax.h"
 #include "models/generation/logits_processors.h"
 #include "transformers/error.h"
 
@@ -24,30 +24,20 @@ struct Next {
     int64_t id;
 };
 
-void to_log_probabilities(float * x, size_t n, std::vector<double> & blocks) {
-    const math::Kernels & kernels = *math::available_kernels().front();
-    const float           high    = kernels.max(x, n);
-    if (high == -std::numeric_limits<float>::infinity()) return;
-    blocks.assign((n + math::kBlock - 1) / math::kBlock, 0);
-    kernels.mass(x, n, high, blocks.data());
-    double mass = 0;
-    for (const double b : blocks) mass += b;
-    const auto total = static_cast<float>(high + std::log(mass));
-    for (size_t i = 0; i < n; ++i) x[i] -= total;
-}
-
 } // namespace
 
-Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options, DecoderCache & cache, const ValueMap & context) {
+Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options, DecoderCache & cache, const ValueMap & context, const std::shared_ptr<const Tokenizer> & tokenizer) {
     using Early = GenerationOptions::EarlyStopping;
     if (options.do_sample.value_or(false)) throw Error("beam search does not work with do_sample; set num_beams to 1");
-    if (!options.logits_processors.empty()) throw Error("beam search does not work with logits_processors; set num_beams to 1");
     const size_t               limit   = length_limit(decoder, prompt, options);
     const std::vector<int64_t> eos     = options.eos_token_id.value_or(std::vector<int64_t>());
     const size_t               beams   = *options.num_beams, wanted = std::max<size_t>(2, 1 + eos.size()) * beams;
     const double               penalty = options.length_penalty.value_or(1);
     const Early                early   = options.early_stopping.value_or(Early::no);
-    const auto                 changes = make_processors(options, { prompt, eos, nullptr }, limit);
+    const auto                 changes = make_processors(options, { prompt, eos, tokenizer }, limit);
+    for (const auto & change : changes) {
+        if (!change->only_looks_at_ids()) throw Error("beam search does not work with logits_processors that keep state; set num_beams to 1");
+    }
     if (limit <= prompt.size()) return {};
 
     const auto worse = [](const auto & a, const auto & b) { return a.score > b.score; }; // for best first
@@ -67,9 +57,9 @@ Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prom
         std::vector<Next> best; // a heap, with the worst on top
         for (size_t b = 0; b < running.size(); ++b) {
             float * row = logits.as<float>() + b * size;
-            to_log_probabilities(row, size, blocks);
+            math::log_softmax(row, size, blocks);
             for (const auto & change : changes) change->process(running[b].ids, row, size);
-            if (options.renormalize_logits.value_or(false)) to_log_probabilities(row, size, blocks);
+            if (options.renormalize_logits.value_or(false)) math::log_softmax(row, size, blocks);
             const double before = running[b].score;
             float        least  = -std::numeric_limits<float>::infinity(); // what is not above it cannot be among the best
             const auto   update = [&] {

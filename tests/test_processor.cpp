@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numeric>
 #include <fstream>
 
 using namespace transformers;
@@ -66,6 +67,10 @@ void test_features() { // of the other models that hear
     const auto whole   = whisper->feature_extractor()(signal(16000 * 31), { false }).at("input_features")->to_cpu();
     CHECK(whole.shape() == Shape({ 1, 80, 3100 }));
     CHECK(whisper->feature_extractor()(signal(16000), { false }).at("input_features")->shape() == Shape({ 1, 80, 3000 }));
+    CHECK(whisper->feature_extractor()(signal(16000)).count("attention_mask") == 0);
+    const auto masked = registry.create_processor({ { "feature_extractor_type", "WhisperFeatureExtractor" }, { "return_attention_mask", true } }, json::object(), nullptr);
+    const auto mask   = masked->feature_extractor()(signal(1601)).at("attention_mask")->to_cpu(); // 11 frames begin in it
+    CHECK(mask.shape() == Shape({ 1, 3000 }) && std::accumulate(mask.as<int64_t>(), mask.as<int64_t>() + 3000, int64_t(0)) == 11 && mask.as<int64_t>()[10] == 1);
 }
 
 struct Extractor final : FeatureExtractor {

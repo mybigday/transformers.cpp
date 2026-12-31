@@ -2,6 +2,7 @@
 //   transcribe <repo dir | file.gtuf> <audio.wav> [--dtype q4] [--graph-dtype decoder_model_merged=q4] [--subfolder dir]
 //              [--provider WebGPU] [--threads n] [--language en] [--task translate] [--timestamps segment|word] [--chunk seconds]
 //              [--stride seconds] [--repeat n] [--stream]
+//              [--beams n] [--hotword phrase]... [--hotwords-score x]
 // The file must have the sampling rate of the model, as 16-bit samples: ffmpeg -i in.mp3 -ar 16000 -c:a pcm_s16le audio.wav
 #include "ort_library.h"
 #include "nlohmann/json.hpp"
@@ -42,6 +43,9 @@ int main(int argc, char ** argv) {
             else if (a == "--stride") options.stride_length_s = std::stod(next());
             else if (a == "--repeat") repeat = std::stoul(next());
             else if (a == "--stream") stream = true;
+            else if (a == "--beams") options.num_beams = std::stoul(next());
+            else if (a == "--hotword") options.hotwords.push_back(next());
+            else if (a == "--hotwords-score") options.hotwords_score = std::stod(next());
             else paths.push_back(a);
         }
         const Audio audio = read_wav(paths.at(1));

@@ -40,7 +40,7 @@ std::vector<Generated> generate(const Decoder & decoder, const std::vector<std::
     if (options.num_beams.value_or(1) > 1) {
         std::vector<Generated> out;
         for (size_t i = 0; i < prompts.size(); ++i) {
-            out.push_back(generation::beam_search(decoder, prompts[i], options, *cache, context));
+            out.push_back(generation::beam_search(decoder, prompts[i], options, *cache, context, tokenizer));
             for (size_t k = 0; on_token && k < out[i].ids.size(); ++k) {
                 if (const auto finish = on_token(i, out[i].ids[k])) {
                     out[i].ids.resize(k + 1);

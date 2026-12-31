@@ -63,6 +63,7 @@ CtcModel::CtcModel(ModelContext & context) : graphs_(context.model({ { "model", 
 
 std::unique_ptr<AlignedSpeechModel::Stream> CtcModel::begin(const AutomaticSpeechRecognition::Options & options) {
     check_only_transcribes(options, name_);
+    check_no_search(options, name_);
     return begin(ValueMap());
 }
 

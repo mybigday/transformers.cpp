@@ -206,6 +206,8 @@ void options_of(const json & j, const Call & call, AutomaticSpeechRecognition::O
     on_text(j, call, o);
     set(j, "language", o.language);
     set(j, "task", o.task);
+    set(j, "hotwords", o.hotwords);
+    set(j, "hotwords_score", o.hotwords_score);
     set(j, "chunk_length_s", o.chunk_length_s);
     if (const auto it = j.find("stride_length_s"); it != j.end() && it->is_number()) o.stride_length_s = it->get<double>();
     if (const auto it = j.find("return_timestamps"); it != j.end() && it->is_boolean()) o.timestamps = it->get<bool>() ? T::segment : T::none;

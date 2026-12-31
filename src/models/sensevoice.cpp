@@ -17,6 +17,7 @@ public:
 
     std::unique_ptr<Stream> begin(const AutomaticSpeechRecognition::Options & options) override {
         check_only_transcribes(options, "sensevoice", true);
+        check_no_search(options, "sensevoice");
         ValueMap inputs{ { "language", choice("lid_dict", options.language.empty() ? config_.value("default_language", "auto") : language_code(options.language)) },
                          { "textnorm", choice("textnorm_dict", config_.value("default_textnorm", "woitn")) } };
         return CtcModel::begin(std::move(inputs), 4, [tokenizer = tokenizer_](int64_t id) {

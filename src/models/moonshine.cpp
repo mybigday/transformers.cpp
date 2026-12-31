@@ -1,4 +1,5 @@
 #include "models/common/check_speech_options.h"
+#include "models/common/hotwords.h"
 #include "core/register.h"
 #include "transformers/error.h"
 #include "transformers/models.h"
@@ -30,7 +31,9 @@ public:
 private:
     class Generation final : public Stream {
     public:
-        Generation(const Moonshine & model, const GenerationOptions & options) : model_(model), options_(options.with_defaults(model.defaults_)), limited_(options.max_new_tokens.has_value()) {}
+        Generation(const Moonshine & model, const AutomaticSpeechRecognition::Options & options) : model_(model), options_(options.with_defaults(model.defaults_)), limited_(options.max_new_tokens.has_value()) {
+            add_hotwords(options_, options, model.tokenizer_);
+        }
 
         std::vector<Token> generate(const ValueMap & features, size_t samples, const OnTokens & on_tokens) override {
             const ValueMap context{ { "encoder_hidden_states", model_.graphs_->run("encoder", features, { "last_hidden_state" }).at("last_hidden_state") } };
