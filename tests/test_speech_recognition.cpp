@@ -435,6 +435,26 @@ private:
     size_t   durations_;
 };
 
+// A graph can rule tokens out, so that there are fewer than beams.
+void test_ruled_out_tokens() {
+    class Steps final : public TransducerSteps {
+    public:
+        PredictionPtr after(const Prediction &, int64_t token) override {
+            CHECK(token == 1);
+            return std::make_shared<Prediction>();
+        }
+        void score(size_t, const Prediction &, Scores & out) override {
+            out.tokens    = { 1, 2, -INFINITY, -INFINITY };
+            out.durations = { -INFINITY, 1 };
+        }
+    } steps;
+    TransducerBeamSearch s(steps, { 8, 0, { 0, 1 }, 2, {} }, std::make_shared<TransducerSteps::Prediction>());
+    std::vector<AlignedSpeechModel::Token> out;
+    s.decode(0, 3, { 0, 1, 3 }, out);
+    s.finish(out);
+    CHECK(out.size() == 2); // 3 ways to it, and only one to 3 tokens
+}
+
 // With enough beams the search finds the text that is best over all ways to it.
 void test_transducer_beam_search() {
     using Ids                            = std::vector<int64_t>;
@@ -676,6 +696,7 @@ int main() {
     test_zipformer(tmp.path / "zipformer");
     test_offline_transducer(tmp.path / "offline_transducer");
     test_hotwords();
+    test_ruled_out_tokens();
     test_transducer_beam_search();
     test_static_whisper(tmp.path / "whisper");
     test_matching(tmp.path / "matching");

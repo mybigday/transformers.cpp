@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace transformers {
 
@@ -12,6 +13,7 @@ namespace {
 
 // Puts `x` into a list of the best `count`, the best first. Of equal ones the first stays.
 template <typename T> void keep_best(std::vector<T> & best, size_t count, const T & x) {
+    if (x.score == -std::numeric_limits<double>::infinity()) return; // the graph rules it out
     if (best.size() == count) {
         if (!(x.score > best.back().score)) return;
         best.pop_back();
