@@ -4,6 +4,7 @@
 #include "onnx/external_data.h"
 #include "onnx/proto.h"
 #include "onnx/quantization.h"
+#include "onnx/rewrites/last_position_logits.h"
 #include "transformers/error.h"
 
 #include <emscripten.h>
@@ -109,8 +110,14 @@ public:
         // A name that no file of a model can have.
         const std::string self = "::model";
         rewrite.self           = onnx::Target{ self, 0, model->size() };
-        const auto rewritten   = onnx::rewrite(*model, rewrite);
+        auto rewritten         = onnx::rewrite(*model, rewrite);
         if (rewritten.inline_moved > 0) data[self] = model;
+        std::string last = options.last_position_of;
+        if (!last.empty()) {
+            auto changed = onnx::keep_last_position(*memory_blob(rewritten.model.data(), rewritten.model.size()), last);
+            if (changed) rewritten.model = std::move(*changed);
+            else last.clear();
+        }
 
         json request = { { "data", json::array() }, { "providers", providers_json(options) }, { "config", options.config }, { "output_location", output_location_ } };
         const std::string provider = options.providers.empty() ? "" : options.providers[0].name;
@@ -125,7 +132,11 @@ public:
 
         const std::string reply = take(tfcpp_js_create(rewritten.model.data(), double(rewritten.model.size()), request.dump().c_str()),
                                        "cannot load '" + file + "'");
-        return make_session(json::parse(reply), onnx::quantizations(*memory_blob(rewritten.model.data(), rewritten.model.size())), {}, provider == "webgpu" ? gather_with(request["providers"]) : nullptr);
+        json info = json::parse(reply);
+        for (auto & output : info.at("outputs")) {
+            if (output.at("name") == last && output.at("shape").size() == 3) output.at("shape")[1] = 1;
+        }
+        return make_session(info, onnx::quantizations(*memory_blob(rewritten.model.data(), rewritten.model.size())), {}, provider == "webgpu" ? gather_with(request["providers"]) : nullptr);
     }
 
 private:
