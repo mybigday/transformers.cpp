@@ -83,7 +83,7 @@ private:
 
     std::shared_ptr<Model>             graphs_;
     Decoder                            decoder_;
-    DecoderCache                       cache_;
+    AutoCache                          cache_;
     std::unique_ptr<Binding>           encoder_;
     std::map<std::string, std::string> context_names_; // the output of the encoder for an input of the decoder
     ValueMap                           context_;

@@ -35,6 +35,7 @@ using Runtime  = Handle<tfcpp_runtime, tfcpp_runtime_free>;
 using Model    = Handle<tfcpp_model, tfcpp_model_free>;
 using Pipeline = Handle<tfcpp_pipeline, tfcpp_pipeline_free>;
 using Stream   = Handle<tfcpp_stream, tfcpp_stream_free>;
+using Cache    = Handle<tfcpp_cache, tfcpp_cache_free>;
 
 template <class T> T & handle(jsi::Runtime & rt, const jsi::Value & value) {
     auto & out = *value.asObject(rt).asHostObject<T>(rt);
@@ -213,23 +214,49 @@ void install(jsi::Runtime & runtime, std::shared_ptr<react::CallInvoker> invoker
         return jsi::Value::undefined();
     });
 
-    // run(pipeline, inputs, options, [typed array], on_text, done) -> stop
-    add("run", 6, [callbacks](jsi::Runtime & rt, const jsi::Value * a) -> jsi::Value {
+    add("newCache", 1, [](jsi::Runtime & rt, const jsi::Value * a) {
+        auto * out = tfcpp_cache_new(text_of(rt, a[0]).c_str());
+        if (!out) fail(rt);
+        return wrap<Cache>(rt, out);
+    });
+    // loadCache(options, path | typed array, done)
+    add("loadCache", 3, [callbacks](jsi::Runtime & rt, const jsi::Value * a) {
+        const bool file = a[1].isString();
+        start<tfcpp_cache>(
+            callbacks, callbacks->add(rt, a[2]), [file, options = text_of(rt, a[0]), path = text_of(rt, a[1]), data = file ? std::vector<uint8_t>() : bytes_of(rt, a[1])] { return tfcpp_cache_load(options.c_str(), file ? path.c_str() : nullptr, data.data(), data.size()); },
+            wrap<Cache, tfcpp_cache>);
+        return jsi::Value::undefined();
+    });
+    // saveCache(cache, path | null, done)
+    add("saveCache", 3, [callbacks](jsi::Runtime & rt, const jsi::Value * a) {
+        auto cache = handle<Cache>(rt, a[0]).value;
+        start<tfcpp_result>(callbacks, callbacks->add(rt, a[2]), [cache, file = a[1].isString(), path = text_of(rt, a[1])] { return tfcpp_cache_save(cache.get(), file ? path.c_str() : nullptr); }, result_value);
+        return jsi::Value::undefined();
+    });
+    add("cacheInfo", 1, [now](jsi::Runtime & rt, const jsi::Value * a) { return now(rt, tfcpp_cache_info(handle<Cache>(rt, a[0]).value.get())); });
+    add("clearCache", 1, [](jsi::Runtime & rt, const jsi::Value * a) {
+        if (!tfcpp_cache_clear(handle<Cache>(rt, a[0]).value.get())) fail(rt);
+        return jsi::Value::undefined();
+    });
+
+    // run(pipeline, inputs, options, [typed array], cache | null, on_text, done) -> stop
+    add("run", 7, [callbacks](jsi::Runtime & rt, const jsi::Value * a) -> jsi::Value {
         auto &     pipeline = handle<Pipeline>(rt, a[0]);
         const auto run      = std::make_shared<Run>();
         const auto views    = a[3].asObject(rt).asArray(rt);
         auto       data     = std::make_shared<std::vector<std::vector<uint8_t>>>();
         for (size_t i = 0; i < views.size(rt); ++i) data->push_back(bytes_of(rt, views.getValueAtIndex(rt, i)));
         run->callbacks = callbacks;
-        if (a[4].isObject()) run->on_text = callbacks->add(rt, a[4]);
-        const int done = callbacks->add(rt, a[5]);
+        const std::shared_ptr<tfcpp_cache> cache = a[4].isObject() ? handle<Cache>(rt, a[4]).value : nullptr;
+        if (a[5].isObject()) run->on_text = callbacks->add(rt, a[5]);
+        const int done = callbacks->add(rt, a[6]);
         start<tfcpp_result>(
             callbacks, done,
-            [value = pipeline.value, busy = pipeline.busy, run, data, inputs = text_of(rt, a[1]), options = text_of(rt, a[2])] {
+            [value = pipeline.value, busy = pipeline.busy, run, data, cache, inputs = text_of(rt, a[1]), options = text_of(rt, a[2])] {
                 std::vector<tfcpp_bytes> bytes;
                 for (const auto & d : *data) bytes.push_back({ d.data(), d.size() });
                 const std::lock_guard<std::mutex> lock(*busy);
-                return tfcpp_pipeline_run(value.get(), inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), give_text, run.get(), run->stop.get());
+                return tfcpp_pipeline_run(value.get(), inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), give_text, run.get(), cache.get(), run->stop.get());
             },
             result_value, run->on_text);
         return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "stop"), 0, [run](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
@@ -277,6 +304,7 @@ void install(jsi::Runtime & runtime, std::shared_ptr<react::CallInvoker> invoker
     release("releaseModel", std::common_type<Model>());
     release("releasePipeline", std::common_type<Pipeline>());
     release("releaseStream", std::common_type<Stream>());
+    release("releaseCache", std::common_type<Cache>());
 
     runtime.global().setProperty(runtime, "__transformersCpp", module);
 }

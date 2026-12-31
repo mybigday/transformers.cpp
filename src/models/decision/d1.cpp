@@ -110,7 +110,7 @@ public:
         const auto   clean = [](const std::string & s) { return replace_text(s, kSeparator, " "); };
         const Json   state = map_texts(input.state, clean);
         Scores       out;
-        DecoderCache cache;
+        AutoCache cache;
         for (const auto & q : input.questions) {
             const Codes  codes  = codes_of(*tokenizer_, q, false);
             const Ids    ids    = encode_parts(*tokenizer_, render(*tokenizer_, template_, state, map_texts(q, clean), codes.texts));

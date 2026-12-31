@@ -37,6 +37,9 @@ struct tfcpp_stream {
 struct tfcpp_stop {
     StopSource source;
 };
+struct tfcpp_cache {
+    bindings::HeldCache cache;
+};
 struct tfcpp_result {
     std::string                       text;
     std::vector<std::vector<uint8_t>> data;
@@ -168,16 +171,46 @@ tfcpp_pipeline * tfcpp_pipeline_new(tfcpp_runtime * runtime, const tfcpp_model *
         return new tfcpp_pipeline{ bindings::make_pipeline(task, model->source, runtime->backend, o, std::move(parts)) };
     });
 }
-tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user, tfcpp_stop * stop) {
+tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user, tfcpp_cache * cache, tfcpp_stop * stop) {
     const StopToken token = stop ? stop->source.token() : StopToken(); // here, as it can be freed soon
     return guarded([&] {
         const StopScope scope(token);
         auto  result = std::make_unique<tfcpp_result>();
         Bytes bytes(*result, data, count, on_text, user);
-        result->text = dump(pipeline->pipeline->run(Ordered::parse(inputs), parse(options), bytes));
+        result->text = dump(pipeline->pipeline->run(Ordered::parse(inputs), parse(options), bytes, cache ? &cache->cache : nullptr));
         return result.release();
     });
 }
+tfcpp_cache * tfcpp_cache_new(const char * options) {
+    return guarded([&] { return new tfcpp_cache{ bindings::HeldCache(parse(options)) }; });
+}
+tfcpp_cache * tfcpp_cache_load(const char * options, const char * path, const void * data, size_t size) {
+    return guarded([&] {
+        if (path) return new tfcpp_cache{ bindings::HeldCache(parse(options), open_file(std::filesystem::u8path(path))) };
+        const auto * from  = static_cast<const uint8_t *>(data);
+        const auto   bytes = std::make_shared<const std::vector<uint8_t>>(from, from + size);
+        return new tfcpp_cache{ bindings::HeldCache(parse(options), memory_blob(bytes->data(), bytes->size(), bytes)) };
+    });
+}
+tfcpp_result * tfcpp_cache_save(tfcpp_cache * cache, const char * path) {
+    return guarded([&] {
+        auto result = std::make_unique<tfcpp_result>();
+        if (path) {
+            cache->cache.save(std::filesystem::u8path(path));
+        } else {
+            const std::string bytes = cache->cache.bytes();
+            result->data.emplace_back(bytes.begin(), bytes.end());
+        }
+        return result.release();
+    });
+}
+tfcpp_result * tfcpp_cache_info(const tfcpp_cache * cache) {
+    return guarded([&] { return new tfcpp_result{ dump(cache->cache.info()), {} }; });
+}
+int tfcpp_cache_clear(tfcpp_cache * cache) {
+    return guarded([&] { return cache->cache.clear(), 1; });
+}
+void tfcpp_cache_free(tfcpp_cache * cache) { delete cache; }
 tfcpp_stop * tfcpp_stop_new(void) {
     return guarded([] { return new tfcpp_stop; });
 }

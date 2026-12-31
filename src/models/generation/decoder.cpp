@@ -166,7 +166,12 @@ Decoder::Decoder(std::shared_ptr<Model> model, const nlohmann::json & config, co
 
 Decoder::~Decoder() = default;
 
-Tensor Decoder::begin(DecoderCache & cache, const std::vector<std::vector<int64_t>> & prompts, size_t capacity, const ValueMap & context) const {
+size_t Decoder::max_length(const Cache & cache) const {
+    const size_t limit = cache.limit(inputs_->layout);
+    return limit && max_length_ ? std::min(limit, max_length_) : std::max(limit, max_length_);
+}
+
+Tensor Decoder::begin(Cache & cache, const std::vector<std::vector<int64_t>> & prompts, size_t capacity, const ValueMap & context) const {
     const size_t batch = prompts.size();
     if (batch == 0 || (max_batch_ && batch > max_batch_)) throw Error("the decoder takes " + std::to_string(max_batch_) + " sequences at a time");
     size_t longest = 0;
@@ -175,15 +180,18 @@ Tensor Decoder::begin(DecoderCache & cache, const std::vector<std::vector<int64_
         if (longest && p.size() != longest && !takes_padding_) throw Error("the decoder takes only sequences of the same length together");
         longest = std::max(longest, p.size());
     }
+    const size_t limit = cache.limit(inputs_->layout);
+    if (limit && longest > limit) throw Error("a prompt has " + std::to_string(longest) + " tokens, but the cache has room for only " + std::to_string(limit));
     // One that can grow in the middle does so when it has to, as a long one is slower.
-    capacity = inputs_->layout.lengths.empty() ? std::max(capacity, longest) : longest;
+    capacity = limit ? limit : inputs_->layout.lengths.empty() ? std::max(capacity, longest) : longest;
 
     // What the cache has of the prompt. The last token always runs, for its logits.
     size_t known = 0, common = 0;
     auto & state = cache.state_;
     if (cache.saved_) {
         if (cache.saved_->model != model_->identity()) throw Error("cannot load the cache: it was saved with another model, or another dtype of it");
-        auto restored = std::make_unique<DecoderCache::State>(model_, inputs_->graph, inputs_->layout, 1, std::max(capacity, cache.saved_->ids.size()));
+        if (limit && cache.saved_->ids.size() > limit) throw Error("cannot load the cache: it has " + std::to_string(cache.saved_->ids.size()) + " tokens, and there is room for only " + std::to_string(limit));
+        auto restored = std::make_unique<Cache::State>(model_, inputs_->graph, inputs_->layout, 1, std::max(capacity, cache.saved_->ids.size()));
         restored->restore(*cache.saved_);
         state = std::move(restored);
         cache.saved_.reset();
@@ -207,7 +215,7 @@ Tensor Decoder::begin(DecoderCache & cache, const std::vector<std::vector<int64_
         state->context = context;
     } else {
         state.reset(); // frees the memory before there is more
-        state = std::make_unique<DecoderCache::State>(model_, inputs_->graph, inputs_->layout, batch, capacity);
+        state = std::make_unique<Cache::State>(model_, inputs_->graph, inputs_->layout, batch, capacity);
         bind_context(*state, context);
     }
     state->reused = known;
@@ -241,7 +249,7 @@ Tensor Decoder::begin(DecoderCache & cache, const std::vector<std::vector<int64_
 
 // How many tokens of the cache a prompt of `length` tokens can go on with, as far as the context has to do with that. The
 // embeddings of a prompt that begins as the last one did are the same up to some place, and other inputs must be the same.
-size_t Decoder::same_context(const DecoderCache::State & state, const ValueMap & context, size_t length) const {
+size_t Decoder::same_context(const Cache::State & state, const ValueMap & context, size_t length) const {
     const Inputs &   in = *inputs_;
     const ValueMap & had = state.context;
     if (had == context) return length;
@@ -294,7 +302,7 @@ size_t Decoder::same_context(const DecoderCache::State & state, const ValueMap &
     return length;
 }
 
-void Decoder::bind_context(DecoderCache::State & state, const ValueMap & context) const {
+void Decoder::bind_context(Cache::State & state, const ValueMap & context) const {
     for (const ValueInfo * in : inputs_->context) {
         const auto it = context.find(in->name);
         if (it == context.end()) throw Error("the decoder needs the input '" + in->name + "', which text generation does not have");
@@ -303,15 +311,15 @@ void Decoder::bind_context(DecoderCache::State & state, const ValueMap & context
     state.context = context;
 }
 
-void Decoder::select(DecoderCache & cache, const std::vector<size_t> & sequences) const {
+void Decoder::select(Cache & cache, const std::vector<size_t> & sequences) const {
     if (!cache.state_ || sequences.empty()) throw Error("Decoder::select() needs a cache that begin() has filled");
     if (max_batch_ && sequences.size() > max_batch_) throw Error("the decoder takes only " + std::to_string(max_batch_) + " sequences at a time, so it cannot do beam search with " + std::to_string(sequences.size()));
     cache.state_->select(sequences);
 }
 
 ValueMap Decoder::outputs(const std::vector<int64_t> & ids, const ValueMap & context, const std::vector<std::string> & names) const {
-    DecoderCache cache(false);
-    cache.state_ = std::make_unique<DecoderCache::State>(model_, inputs_->graph, inputs_->layout, 1, ids.size());
+    AutoCache cache(false);
+    cache.state_ = std::make_unique<Cache::State>(model_, inputs_->graph, inputs_->layout, 1, ids.size());
     bind_context(*cache.state_, context);
     for (const auto & name : names) cache.state_->run->output(name, Place::cpu);
     run(cache, ids, std::vector<int64_t>(ids.size(), 1));
@@ -325,14 +333,14 @@ bool Decoder::has_output(const std::string & name) const {
     return std::any_of(outputs.begin(), outputs.end(), [&](const auto & o) { return o.name == name; });
 }
 
-Tensor Decoder::step(DecoderCache & cache, const std::vector<int64_t> & ids) const {
+Tensor Decoder::step(Cache & cache, const std::vector<int64_t> & ids) const {
     if (!cache.state_ || ids.size() != cache.state_->batch) throw Error("Decoder::step() needs a cache that begin() has filled, and one token for each sequence");
     return run(cache, ids, std::vector<int64_t>(ids.size(), 1));
 }
 
-Tensor Decoder::run(DecoderCache & cache, const std::vector<int64_t> & all_ids, const std::vector<int64_t> & all_mask) const {
+Tensor Decoder::run(Cache & cache, const std::vector<int64_t> & all_ids, const std::vector<int64_t> & all_mask) const {
     const Inputs &        in = *inputs_;
-    DecoderCache::State & s  = *cache.state_;
+    Cache::State & s  = *cache.state_;
     const size_t          total = all_ids.size() / s.batch;
     // A graph with two branches was exported with one token after those of the cache, and is wrong for more.
     // A long prompt runs in parts: what the layers pass on stays in the cache of the processor, and takes less memory.
@@ -342,7 +350,7 @@ Tensor Decoder::run(DecoderCache & cache, const std::vector<int64_t> & all_ids, 
     const size_t          largest = in.branch && s.length > 0 ? 1 : in.largest_step ? in.largest_step : whole ? total : std::min(total, kPart);
     const auto            rows = static_cast<int64_t>(s.batch);
     if (in.largest_step && total % largest) throw Error("the decoder takes " + std::to_string(largest) + " tokens at a time");
-    const size_t          room = in.layout.lengths.empty() ? s.capacity : in.layout.lengths.back();
+    const size_t          room = in.layout.lengths.empty() || cache.limit(in.layout) ? s.capacity : in.layout.lengths.back();
     if (s.length + total > room) throw Error("the key/value cache is full");
 
     // The same number for each sequence, in the shape that the graph wants.
@@ -367,7 +375,7 @@ Tensor Decoder::run(DecoderCache & cache, const std::vector<int64_t> & all_ids, 
         throw_if_stopped();
         // For a failure in the middle: the next begin() must not take this cache. After a stop it can still have what was before.
         struct Guard {
-            DecoderCache & cache;
+            Cache & cache;
             bool           done = false;
             ~Guard() {
                 if (!done && !(current_stop().requested() && cache.state_->undo())) cache.clear();

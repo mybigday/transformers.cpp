@@ -29,7 +29,7 @@ hf download onnx-community/whisper-tiny --local-dir models/whisper-tiny
 ```
 
 ```js
-import { createRuntime } from '@fugood/transformers.node'
+import { AutoCache, createRuntime } from '@fugood/transformers.node'
 
 const runtime = await createRuntime()
 const model = await runtime.open('models/whisper-tiny') // a directory, or a .gtuf file
@@ -48,10 +48,11 @@ console.log(text)
 const model = await runtime.open('models/SmolLM2-135M-Instruct')
 const chat = await model.pipeline('text-generation', { dtype: 'q4' })
 
+const cache = new AutoCache()
 const messages = [{ role: 'user', content: 'What is the capital of France?' }]
 const { text, message } = await chat(
   { messages, add_generation_prompt: true },
-  { max_new_tokens: 128, on_text: (piece) => process.stdout.write(piece), reuse_cache: true },
+  { max_new_tokens: 128, on_text: (piece) => process.stdout.write(piece), cache },
 )
 messages.push(message) // for the next turn, which computes only what is new
 ```

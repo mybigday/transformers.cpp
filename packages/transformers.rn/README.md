@@ -45,7 +45,7 @@ transformersCpp.onnxruntime=none
 ## Quick start
 
 ```js
-import { createRuntime } from 'transformers.rn'
+import { AutoCache, createRuntime } from 'transformers.rn'
 
 const runtime = await createRuntime()
 const model = await runtime.open(`${directory}/whisper-tiny`) // a directory, or a .gtuf file
@@ -63,10 +63,11 @@ Paths are those of the file system, without `file://`. Types for TypeScript are 
 const model = await runtime.open(`${directory}/SmolLM2-135M-Instruct`)
 const chat = await model.pipeline('text-generation', { dtype: 'q4' })
 
+const cache = new AutoCache()
 const messages = [{ role: 'user', content: 'What is the capital of France?' }]
 const { text, message } = await chat(
   { messages, add_generation_prompt: true },
-  { max_new_tokens: 128, on_text: (piece) => setAnswer((old) => old + piece), reuse_cache: true },
+  { max_new_tokens: 128, on_text: (piece) => setAnswer((old) => old + piece), cache },
 )
 messages.push(message) // for the next turn, which computes only what is new
 ```

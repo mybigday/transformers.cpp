@@ -60,16 +60,19 @@ A speaker is for the model that made it, in any dtype.
 ## Keep what was computed
 
 ```python
-generate = pipeline("text-generation", "/models/SmolLM2-135M-Instruct-ONNX")
-generate(instructions, reuse_cache=True, max_new_tokens=1)
-generate.save_cache("instructions.safetensors")  # or, without a path, returns bytes
+from transformers_cpp import AutoCache
+
+cache = AutoCache()
+generate(instructions, cache=cache, max_new_tokens=1)
+generate(instructions + question, cache=cache)  # computes only what is new
+cache.reused  # how many tokens of that prompt it had
+cache.save("instructions.safetensors")  # or, without a path, returns bytes
 
 # later, or in another process
-generate.load_cache("instructions.safetensors")  # or the bytes
-generate(instructions + question, reuse_cache=True)["cached_tokens"]  # computes only what is new
+cache = AutoCache.load("instructions.safetensors")  # or the bytes
 ```
 
-With `reuse_cache`, a pipeline keeps the cache of the last prompt, and `clear_cache()` frees it. [Save a cache to a file](text-generation.md#save-a-cache-to-a-file) says what such a file has in it, and which prompts it cannot be made for.
+Each chat can have a cache of its own, with any pipeline of the same model. One call at a time can use it. Instead of an `AutoCache` it can be a `DynamicCache` or a `StaticCache(max_cache_len)`: [Caches](text-generation.md#caches) says which models take them, and what is in a file.
 
 ## The runtime
 

@@ -125,7 +125,7 @@ MultimodalModel::MultimodalModel(ModelContext & context) : graphs_(load(context)
     audio_token_ = find_integer(context.config(), { "ignore_index", "audio_token_id", "audio_token_index" }).value_or(-1);
 }
 
-MultimodalModel::Prompt MultimodalModel::encode(const ValueMap & inputs, DecoderCache * cache) const {
+MultimodalModel::Prompt MultimodalModel::encode(const ValueMap & inputs, Cache * cache) const {
     Prompt     out{ ids_of(inputs), {} };
     const auto has    = [&](const char * name) { return inputs.count(name) > 0; };
     const bool images = has("pixel_values"), audio = has("input_features") || has("audio_values");

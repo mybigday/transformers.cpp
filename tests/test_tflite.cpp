@@ -216,7 +216,7 @@ void test_pipelines(const fs::path & dir) {
         o.max_new_tokens = 4;
         CHECK(generate->run("one two", o).text == " three six five three"); // sums 3, 6, 12, 17, of which the rest by 7 counts
         CHECK(calls == 4);
-        o.cache = std::make_shared<DecoderCache>();
+        o.cache = std::make_shared<AutoCache>();
         generate->run("one two", o);
         CHECK(generate->run("one two three one", o).text == " zero zero zero zero" && o.cache->reused() > 0);
         o.cache.reset();

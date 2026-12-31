@@ -1,7 +1,7 @@
 // Only compiled, by packages/test.sh: what the types of the packages have to accept and to refuse.
-import { createRuntime as node, type FileInput, type Pipeline, type Task, type Tasks, type TextGenerationOptions } from '@fugood/transformers.node'
+import { AutoCache, type Cache, createRuntime as node, DynamicCache, type FileInput, StaticCache, type Pipeline, type Task, type Tasks, type TextGenerationOptions } from '@fugood/transformers.node'
 import { createRuntime as rn, type RuntimeOptions } from 'transformers.rn'
-import { createRuntime as web, type Message, type SpeechEvent, type Pipeline as WebPipeline } from 'transformers.wasm'
+import { AutoCache as WebCache, createRuntime as web, type Message, type SpeechEvent, type Pipeline as WebPipeline } from 'transformers.wasm'
 import * as ort from 'onnxruntime-web'
 
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
@@ -49,17 +49,19 @@ export async function native(options: RuntimeOptions) {
   transcribe.createSpeaker({ $file: 'a.wav' })
 
   const chat = await model.pipeline('text-generation')
-  const { cached_tokens } = await chat('Hello', { reuse_cache: true })
-  same<typeof cached_tokens, number | undefined>(true)
-  const cache = await chat.saveCache()
-  same<typeof cache, Uint8Array>(true)
-  const written = await chat.saveCache({ path: 'a.safetensors' })
+  const cache = new AutoCache()
+  await chat('Hello', { cache })
+  same<typeof cache.reused, number>(true)
+  const bytes = await cache.save()
+  same<typeof bytes, Uint8Array>(true)
+  const written = await cache.save({ path: 'a.safetensors' })
   same<typeof written, void>(true)
-  await chat.loadCache(cache)
-  await chat.loadCache({ $file: 'a.safetensors' })
-  await chat.clearCache()
+  const fixed = await StaticCache.load({ $file: 'a.safetensors' }, { max_cache_len: 8 })
+  same<typeof fixed, StaticCache>(true)
+  const kept: Cache = await DynamicCache.load(bytes)
+  await chat('Hello', { cache: kept })
   // @ts-expect-error
-  transcribe.saveCache()
+  await transcribe('Hello', { cache })
 
   // Names that a program may write itself
   const any: Pipeline = transcribe
@@ -81,7 +83,7 @@ interface MyMessage {
 export async function page(image: ImageData, mine: MyMessage[]) {
   const model = await (await web({ ort })).open('a.gtuf', { fetch: { headers: {} } })
   const chat = await model.pipeline('text-generation', { providers: ['webgpu', { name: 'webnn', deviceType: 'gpu' }], intra_op_threads: 2 })
-  const one = await chat(mine, { max_new_tokens: 8, reuse_cache: true })
+  const one = await chat(mine, { max_new_tokens: 8, cache: new WebCache() })
   same<typeof one.text, string>(true)
   same<typeof one.message, Message | undefined>(true)
   const two = await chat([mine, [{ role: 'user', content: 'Hi' }]])
@@ -89,11 +91,11 @@ export async function page(image: ImageData, mine: MyMessage[]) {
   await chat({ messages: mine, tools: [{ type: 'function' }], add_generation_prompt: true })
   // @ts-expect-error
   await chat(mine, { max_new_tokenz: 8 })
-  await chat.loadCache(await chat.saveCache())
+  const cache = await WebCache.load(await new WebCache().save())
   // @ts-expect-error: there are no files
-  await chat.saveCache({ path: 'a.safetensors' })
+  await cache.save({ path: 'a.safetensors' })
   // @ts-expect-error: there are no files
-  await chat.loadCache({ $file: 'a.safetensors' })
+  await WebCache.load({ $file: 'a.safetensors' })
 
   const detect = await model.pipeline('object-detection')
   const [first] = await detect(image, { threshold: 0.5 })

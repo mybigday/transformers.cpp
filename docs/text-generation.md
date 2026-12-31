@@ -6,7 +6,7 @@ auto generate = pipeline<TextGeneration>("gemma-3-270m-it-ONNX", make_ort_backen
 TextGeneration::Options o;
 o.max_new_tokens = 200;
 o.on_token       = [](const TextGeneration::Token & t) { std::cout << t.text << std::flush; return true; }; // false ends it
-o.cache          = std::make_shared<DecoderCache>(); // the next turn of the chat computes only what is new
+o.cache          = std::make_shared<AutoCache>(); // the next turn of the chat computes only what is new
 auto answer = generate->run(Prompt::chat(R"([{"role": "user", "content": "Hello"}])"), o);
 ```
 
@@ -55,7 +55,17 @@ The graph itself says what kind of cache the model has. These work, also mixed i
 - GroupQueryAttention, which adds to one block of memory; this is the fastest. On the CPU, the library puts this operator into graphs with the first kind of cache, where it knows the form of their attention
 - a fixed length in the graph (`StaticCache`), with `cache_position` or `cache_write_indices`; the text can be as long as the cache
 - a fixed length where the graph drops the oldest token, as in models for the Qualcomm NPU
-- the state of convolutions and recurrent layers, as in LFM2 and Qwen3.5; it cannot go back to an earlier token, so a `DecoderCache` saves it at up to four places, and goes on from the last one that the new prompt still agrees with
+- the state of convolutions and recurrent layers, as in LFM2 and Qwen3.5; it cannot go back to an earlier token, so a cache saves it at up to four places, and goes on from the last one that the new prompt still agrees with
+
+A program chooses how a cache is managed, with one of these classes in the option `cache`. A call throws when the graph does not work with it.
+
+| | |
+|---|---|
+| `AutoCache` | what fits the graph; works with every model |
+| `DynamicCache` | grows with the text; not for a fixed length in the graph |
+| `StaticCache` | has all its memory from the start, and ends the text when that is full. For a fixed length in the graph, and with `max_cache_len` for one block of memory, such as that of GroupQueryAttention |
+
+The type of the numbers is that of the graph: a model whose keys and values are quantized keeps them so in every kind. Models that manage the cache of their decoder themselves, such as Whisper, always take what fits, so those for the Qualcomm NPU need no option.
 
 A model that was exported with GroupQueryAttention, or with such a state, runs only prompts of the same length together; others run one group after another.
 
@@ -64,12 +74,12 @@ A model that was exported with GroupQueryAttention, or with such a state, runs o
 When many prompts begin with the same long text, such as instructions or a document, compute it once and keep it for later runs of the program:
 
 ```cpp
-o.cache = std::make_shared<DecoderCache>();
+o.cache = std::make_shared<AutoCache>();
 generate->run(prompt, o);
 o.cache->save("manual.safetensors");
 
 // later, or in another process
-o.cache = DecoderCache::load("manual.safetensors");
+o.cache = AutoCache::load("manual.safetensors");
 generate->run(another_prompt, o); // computes only what comes after the part that is the same
 ```
 

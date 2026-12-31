@@ -46,7 +46,7 @@ struct Test {
         return out;
     }
     std::vector<float> alone(const Ids & ids) const {
-        DecoderCache cache;
+        AutoCache cache;
         return copy(decoder.begin(cache, { ids }, ids.size()));
     }
     void same(const std::vector<float> & expected, const float * got, const char * what) const {
@@ -59,7 +59,7 @@ struct Test {
     // Longer than the parts that one prompt runs in
     void long_batch() {
         const Ids    a = text(700), b = text(700);
-        DecoderCache cache;
+        AutoCache cache;
         const Tensor logits = decoder.begin(cache, { a, b }, 701);
         const auto   size   = static_cast<size_t>(logits.shape().back());
         same(alone(a), logits.as<float>(), "the first of two long texts");
@@ -67,7 +67,7 @@ struct Test {
     }
 
     void steps() {
-        DecoderCache cache;
+        AutoCache cache;
         Ids          ids    = text(7);
         Tensor       logits = decoder.begin(cache, { ids }, 20);
         for (int i = 0;; ++i) {
@@ -83,7 +83,7 @@ struct Test {
 
     // Stopped at any moment, of the first text or of one that goes on, the cache is as good as before.
     void stops(size_t most, std::chrono::microseconds step) {
-        DecoderCache cache;
+        AutoCache cache;
         Ids          ids;
         size_t       stopped = 0, kept = 0;
         for (int i = 0; i < 40; ++i) {
@@ -148,11 +148,11 @@ struct Test {
         // Of the same length, and with padding when the model takes it.
         for (const bool padding : { false, true }) {
             if (padding && !decoder.takes_padding()) {
-                DecoderCache cache;
+                AutoCache cache;
                 CHECK_ERROR(decoder.begin(cache, { text(3), text(4) }, 10), "same length");
                 continue;
             }
-            DecoderCache     cache;
+            AutoCache     cache;
             std::vector<Ids> ids{ text(6), text(padding ? 2 : 6), text(padding ? 4 : 6) };
             Tensor           logits = decoder.begin(cache, ids, 12);
             for (int i = 0; i < 5; ++i) {
@@ -167,9 +167,60 @@ struct Test {
         }
     }
 
+    // The caches that a program can choose. `length`: how many tokens the graph has room for, when that is in it.
+    void kinds(bool writes_in_place, size_t length) {
+        const Ids         ids = text(5);
+        GenerationOptions o;
+        o.max_new_tokens = 15;
+        const auto expected = generate(decoder, { ids }, o).at(0).ids;
+        AutoCache  automatic;
+        CHECK(automatic.implementation() == std::string("auto"));
+        decoder.begin(automatic, { ids }, 10);
+        CHECK(automatic.implementation() == std::string(length ? "static" : "dynamic"));
+
+        DynamicCache dynamic;
+        if (length) {
+            CHECK_ERROR(decoder.begin(dynamic, { ids }, 10), "needs a StaticCache");
+            CHECK_ERROR(generate(decoder, { ids }, o, nullptr, nullptr, &dynamic), "needs a StaticCache");
+            StaticCache all, more(length + 1);
+            CHECK(decoder.max_length(all) == length);
+            CHECK_ERROR(decoder.begin(more, { ids }, 10), "takes only");
+        } else {
+            CHECK(generate(decoder, { ids }, o, nullptr, nullptr, &dynamic).at(0).ids == expected);
+        }
+
+        StaticCache fixed(12);
+        if (!length && !writes_in_place) {
+            CHECK_ERROR(decoder.begin(fixed, { ids }, 10), "needs a DynamicCache");
+            return;
+        }
+        if (!length) {
+            StaticCache unknown;
+            CHECK_ERROR(decoder.begin(unknown, { ids }, 10), "needs max_cache_len");
+        }
+        for (int turn = 0; turn < 2; ++turn) { // the text ends when it is full
+            const auto out = generate(decoder, { ids }, o, nullptr, nullptr, &fixed).at(0);
+            CHECK(out.ids == Ids(expected.begin(), expected.begin() + 7) && out.finish == FinishReason::length);
+        }
+        o.num_beams = 2;
+        CHECK(generate(decoder, { ids }, o, nullptr, nullptr, &fixed).at(0).ids.size() == 7);
+        CHECK_ERROR(generate(decoder, { text(13) }, o, nullptr, nullptr, &fixed), "room for only 12");
+        CHECK_ERROR(decoder.begin(fixed, { text(13) }, 13), "room for only 12");
+        // Of any kind, from the file of another one
+        decoder.begin(automatic, { ids }, 10);
+        const std::string bytes = automatic.bytes();
+        const auto        blob  = memory_blob(bytes.data(), bytes.size());
+        const auto        saved = StaticCache::load(blob, 12);
+        const Ids         longer{ ids[0], ids[1], ids[2], ids[3], ids[4], 3 };
+        same(alone(longer), decoder.begin(*saved, { longer }, 6).as<float>(), "a StaticCache from a file");
+        CHECK(saved->reused() == 5);
+        CHECK_ERROR(decoder.begin(*StaticCache::load(blob, 4), { { 1 } }, 1), "room for only 4");
+        if (!length) CHECK(DynamicCache::load(blob)->length() == 5);
+    }
+
     // A cache that lives on: longer texts, other ends, and more room than at first.
     void reuse(bool can_go_back, size_t most, bool can_grow = true) {
-        DecoderCache cache;
+        AutoCache cache;
         Ids          ids = text(5);
         decoder.begin(cache, { ids }, 5);
         size_t reused = 0;
@@ -189,12 +240,12 @@ struct Test {
         // From a file, with a longer text and more room
         const auto path = std::filesystem::temp_directory_path() / ("tfcpp_test_cache_" + std::to_string(std::random_device{}()) + ".safetensors");
         cache.save(path);
-        CHECK_ERROR(DecoderCache().save(path), "is empty");
+        CHECK_ERROR(AutoCache().save(path), "is empty");
         const std::string bytes = cache.bytes();
         CHECK(bytes == open_file(path)->text());
-        CHECK_ERROR(DecoderCache::load(memory_blob(bytes.data(), bytes.size() / 2)), "cannot load the cache");
+        CHECK_ERROR(AutoCache::load(memory_blob(bytes.data(), bytes.size() / 2)), "cannot load the cache");
         for (int turn = 0; turn < 2; ++turn) {
-            const auto loaded = turn ? DecoderCache::load(path) : DecoderCache::load(memory_blob(bytes.data(), bytes.size()));
+            const auto loaded = turn ? AutoCache::load(path) : AutoCache::load(memory_blob(bytes.data(), bytes.size()));
             Ids        longer = ids;
             if (turn == 1) longer.resize(1 + ids.size() / 2);
             if (longer.size() < most) longer.push_back(3);
@@ -327,6 +378,7 @@ int main(int argc, char ** argv) {
         test.steps();
         test.batches();
         test.reuse(name != "state", 24);
+        test.kinds(in_place, name == "static" || name == "scatter" ? 24 : 0);
         test.stops(24, std::chrono::microseconds(20));
         test.stopped_text(1);
         test.stopped_text(2);

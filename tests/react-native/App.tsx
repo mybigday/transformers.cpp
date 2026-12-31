@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react'
 import { Text } from 'react-native'
 // @ts-ignore
-import { createRuntime } from 'transformers.rn'
+import { AutoCache, createRuntime, DynamicCache, StaticCache } from 'transformers.rn'
 
 const HOST = 'http://localhost:8099'
 const IDS = '27,29,24,13,18,19,20,12' // as natively
@@ -45,17 +45,25 @@ const run = async (dir: string) => {
   check(first.value?.at(-1).finish_reason === 'cancelled', 'the run that is stopped')
   check(waiting.reason?.name === 'AbortError', 'the run that waits')
 
-  const kept = { ...options, reuse_cache: true }
-  const expected = String((await generate('w1 w2 w3 w4', kept)).ids)
-  const saved = await generate.saveCache()
-  await generate.saveCache({ path: `${dir}/saved.safetensors` })
-  for (const cache of [saved, { $file: `${dir}/saved.safetensors` }]) {
-    await generate.loadCache(cache)
-    const again = await generate('w1 w2 w3 w4', kept)
-    check(again.cached_tokens === 3 && String(again.ids) === expected, `a cache for later: ${again.cached_tokens} ${again.ids}`)
+  const cache = new AutoCache()
+  const expected = String((await generate('w1 w2 w3 w4', { ...options, cache })).ids)
+  const path = `${dir}/saved.safetensors`
+  const saved = await cache.save()
+  await cache.save({ path })
+  for (const file of [saved, { $file: path }]) {
+    const loaded = await DynamicCache.load(file)
+    const again = await generate('w1 w2 w3 w4', { ...options, cache: loaded })
+    check(loaded.reused === 3 && loaded.implementation === 'dynamic' && String(again.ids) === expected, `a cache for later: ${loaded.reused} ${again.ids}`)
+    await loaded.release()
   }
-  await generate.clearCache()
-  await rejects(() => generate.saveCache(), /no cache to save/)
+  await cache.clear()
+  await rejects(() => cache.save(), /is empty/)
+  const small = new StaticCache({ max_cache_len: 6 })
+  const { ids } = await generate('w1 w2 w3', { max_new_tokens: 8, cache: small })
+  check(ids.length === 3 && small.implementation === 'static', `a StaticCache: ${ids}`)
+  await small.release()
+  await cache.release()
+  await rejects(() => generate('w1', { cache }), /released/)
 
   await rejects(() => model.text('nope.json'), /nope\.json/)
   await rejects(() => runtime.open(`${dir}/nope.gtuf`), /nope\.gtuf/)

@@ -7,7 +7,7 @@ import sys
 from ctypes import CFUNCTYPE, POINTER, c_char_p, c_int, c_size_t, c_void_p
 from pathlib import Path
 
-ABI_VERSION = 1
+ABI_VERSION = 2
 NAMES = {"win32": "tfcpp.dll", "darwin": "libtfcpp.dylib"}
 
 # Those of the packages onnxruntime and ai-edge-litert
@@ -44,8 +44,14 @@ FUNCTIONS = {
     "model_chat_text": (c_void_p, [c_void_p, c_char_p]),
     "model_free": (None, [c_void_p]),
     "pipeline_new": (c_void_p, [c_void_p, c_void_p, c_char_p, c_char_p]),
-    "pipeline_run": (c_void_p, [c_void_p, c_char_p, c_char_p, POINTER(Bytes), c_size_t, OnText, c_void_p, c_void_p]),
+    "pipeline_run": (c_void_p, [c_void_p, c_char_p, c_char_p, POINTER(Bytes), c_size_t, OnText, c_void_p, c_void_p, c_void_p]),
     "pipeline_free": (None, [c_void_p]),
+    "cache_new": (c_void_p, [c_char_p]),
+    "cache_load": (c_void_p, [c_char_p, c_char_p, c_char_p, c_size_t]),
+    "cache_save": (c_void_p, [c_void_p, c_char_p]),
+    "cache_info": (c_void_p, [c_void_p]),
+    "cache_clear": (c_int, [c_void_p]),
+    "cache_free": (None, [c_void_p]),
     "stop_new": (c_void_p, []),
     "stop_request": (None, [c_void_p]),
     "stop_free": (None, [c_void_p]),

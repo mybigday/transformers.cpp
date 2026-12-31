@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-// A DecoderCache in a file. The format is safetensors, so that other tools can look into it.
+// A Cache in a file. The format is safetensors, so that other tools can look into it.
 namespace transformers {
 
 // One tensor of a cache that is to be written. `read` gives it when it is its turn, so that there is only one copy at a time.
@@ -23,7 +23,7 @@ struct CachePart {
 };
 
 // What is in the file. The tensors stay there until they are wanted.
-struct DecoderCache::Saved {
+struct Cache::Saved {
     std::string          model; // Model::identity()
     std::vector<int64_t> ids;
     std::vector<size_t>  checkpoints; // the lengths

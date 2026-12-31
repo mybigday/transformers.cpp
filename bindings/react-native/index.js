@@ -1,5 +1,5 @@
 const { NativeModules } = require('react-native')
-const { makeRuntime } = require('../common/native.js')
+const { makeCaches, makeRuntime } = require('../common/native.js')
 
 let native
 
@@ -15,13 +15,15 @@ const load = () => {
     })
   const later = (name) => (...args) => promised((done) => module[name](...args, done))
   const functions = {}
-  for (const name of ['openRuntime', 'runtimeVersion', 'registerProvider', 'modelFiles', 'modelText', 'openStream', 'setStream', 'releaseModel', 'releasePipeline', 'releaseStream']) functions[name] = module[name]
+  for (const name of ['openRuntime', 'runtimeVersion', 'registerProvider', 'modelFiles', 'modelText', 'openStream', 'setStream', 'releaseModel', 'releasePipeline', 'releaseStream', 'newCache', 'cacheInfo', 'clearCache', 'releaseCache']) functions[name] = module[name]
   return {
     ...functions,
     openModel: later('openModel'),
     chatText: later('chatText'),
     makePipeline: later('makePipeline'),
     pushStream: later('pushStream'),
+    loadCache: later('loadCache'),
+    saveCache: later('saveCache'),
     run(...args) {
       let stop
       const promise = promised((done) => {
@@ -32,8 +34,11 @@ const load = () => {
   }
 }
 
+const module = () => (native ??= load())
+
+Object.assign(exports, makeCaches(module))
+
 /** @see ../common/index.d.ts */
 exports.createRuntime = async ({ runtime = 'ort', library = '' } = {}) => {
-  native ??= load()
-  return makeRuntime(native, native.openRuntime(runtime, library))
+  return makeRuntime(module(), module().openRuntime(runtime, library))
 }

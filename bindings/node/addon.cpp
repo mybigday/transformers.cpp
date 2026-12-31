@@ -22,6 +22,7 @@ using Runtime  = Holder<tfcpp_runtime, tfcpp_runtime_free>;
 using Model    = Holder<tfcpp_model, tfcpp_model_free>;
 using Pipeline = Holder<tfcpp_pipeline, tfcpp_pipeline_free>;
 using Stream   = Holder<tfcpp_stream, tfcpp_stream_free>;
+using Cache    = Holder<tfcpp_cache, tfcpp_cache_free>;
 using Result   = std::unique_ptr<tfcpp_result, void (*)(tfcpp_result *)>;
 
 // A JavaScript value keeps a shared_ptr, and so does the work in progress: release() frees the object after the last call.
@@ -151,7 +152,37 @@ void give(Run & run, Text * text) {
     if (status != napi_ok) delete text;
 }
 
-// run(pipeline, inputs, options, [ArrayBufferView], on_text) -> { promise, stop }. on_text gets the text later, on the thread of JavaScript,
+std::vector<uint8_t> copy_of(const Napi::Value & value) {
+    const auto   view = value.As<Napi::TypedArray>();
+    const auto * from = static_cast<const uint8_t *>(view.ArrayBuffer().Data()) + view.ByteOffset();
+    return { from, from + view.ByteLength() };
+}
+
+// newCache(options)
+Napi::Value new_cache(const Napi::CallbackInfo & info) {
+    auto * cache = tfcpp_cache_new(text_of(info[0]).c_str());
+    if (!cache) throw Napi::Error::New(info.Env(), tfcpp_error());
+    return wrap(info.Env(), std::make_shared<Cache>(cache));
+}
+// loadCache(options, path | ArrayBufferView) -> promise
+Napi::Value load_cache(const Napi::CallbackInfo & info) {
+    const bool file = info[1].IsString();
+    return run<tfcpp_cache>(
+        info.Env(), [file, options = text_of(info[0]), path = text_of(info[1]), data = file ? std::vector<uint8_t>() : copy_of(info[1])] { return tfcpp_cache_load(options.c_str(), file ? path.c_str() : nullptr, data.data(), data.size()); },
+        [](Napi::Env env, tfcpp_cache * cache) { return wrap(env, std::make_shared<Cache>(cache)); });
+}
+// saveCache(cache, path | null) -> promise
+Napi::Value save_cache(const Napi::CallbackInfo & info) {
+    return run<tfcpp_result>(
+        info.Env(), [cache = held<Cache>(info[0]), file = info[1].IsString(), path = text_of(info[1])] { return tfcpp_cache_save(cache->value, file ? path.c_str() : nullptr); }, kResult);
+}
+Napi::Value cache_info(const Napi::CallbackInfo & info) { return now(info.Env(), tfcpp_cache_info(held<Cache>(info[0])->value)); }
+Napi::Value clear_cache(const Napi::CallbackInfo & info) {
+    if (!tfcpp_cache_clear(held<Cache>(info[0])->value)) throw Napi::Error::New(info.Env(), tfcpp_error());
+    return info.Env().Undefined();
+}
+
+// run(pipeline, inputs, options, [ArrayBufferView], cache | null, on_text) -> { promise, stop }. on_text gets the text later, on the thread of JavaScript,
 // and null after the last one: that can be after the promise.
 Napi::Value run_pipeline(const Napi::CallbackInfo & info) {
     const Napi::Env env  = info.Env();
@@ -161,13 +192,10 @@ Napi::Value run_pipeline(const Napi::CallbackInfo & info) {
     // Copies, because JavaScript can change its arrays while the pipeline runs.
     std::vector<std::vector<uint8_t>> data;
     const auto                        views = info[3].As<Napi::Array>();
-    for (uint32_t i = 0; i < views.Length(); ++i) {
-        const auto   view = views.Get(i).As<Napi::TypedArray>();
-        const auto * from = static_cast<const uint8_t *>(view.ArrayBuffer().Data()) + view.ByteOffset();
-        data.emplace_back(from, from + view.ByteLength());
-    }
-    const bool streams = info[4].IsFunction();
-    if (streams) call->on_text = Napi::ThreadSafeFunction::New(env, info[4].As<Napi::Function>(), "transformers.cpp text", 0, 1);
+    for (uint32_t i = 0; i < views.Length(); ++i) data.push_back(copy_of(views.Get(i)));
+    const auto cache   = info[4].IsExternal() ? held<Cache>(info[4]) : nullptr;
+    const bool streams = info[5].IsFunction();
+    if (streams) call->on_text = Napi::ThreadSafeFunction::New(env, info[5].As<Napi::Function>(), "transformers.cpp text", 0, 1);
 
     auto out = Napi::Object::New(env);
     out.Set("stop", Napi::Function::New(env, [call](const Napi::CallbackInfo &) {
@@ -176,7 +204,7 @@ Napi::Value run_pipeline(const Napi::CallbackInfo & info) {
     }));
     out.Set("promise", run<tfcpp_result>(
                            env,
-                           [pipe, call, streams, data = std::move(data), inputs = text_of(info[1]), options = text_of(info[2])] {
+                           [pipe, call, cache, streams, data = std::move(data), inputs = text_of(info[1]), options = text_of(info[2])] {
                                std::vector<tfcpp_bytes> bytes;
                                for (const auto & d : data) bytes.push_back({ d.data(), d.size() });
                                const auto on_text = [](void * user, size_t input, const char * text) -> int {
@@ -187,7 +215,7 @@ Napi::Value run_pipeline(const Napi::CallbackInfo & info) {
                                tfcpp_result * result;
                                {
                                    std::lock_guard<std::mutex> lock(pipe->busy);
-                                   result = tfcpp_pipeline_run(pipe->value, inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), on_text, call.get(), call->stop.get());
+                                   result = tfcpp_pipeline_run(pipe->value, inputs.c_str(), options.c_str(), bytes.data(), bytes.size(), on_text, call.get(), cache ? cache->value : nullptr, call->stop.get());
                                }
                                if (streams) {
                                    give(*call, new Text{ 0, "", true });
@@ -242,6 +270,7 @@ Napi::Object init(Napi::Env env, Napi::Object exports) {
         { "openRuntime", open_runtime }, { "runtimeVersion", runtime_version }, { "registerProvider", register_provider }, { "openModel", open_model }, { "modelFiles", model_files }, { "modelText", model_text }, { "chatText", model_chat_text },
         { "makePipeline", make_pipeline }, { "run", run_pipeline }, { "openStream", open_stream }, { "pushStream", push_stream }, { "setStream", set_stream },
         { "releaseModel", release<Model> }, { "releasePipeline", release<Pipeline> }, { "releaseStream", release<Stream> },
+        { "newCache", new_cache }, { "loadCache", load_cache }, { "saveCache", save_cache }, { "cacheInfo", cache_info }, { "clearCache", clear_cache }, { "releaseCache", release<Cache> },
     };
     for (const auto & [name, function] : functions) exports.Set(name, Napi::Function::New(env, function, name));
     return exports;

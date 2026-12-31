@@ -21,7 +21,7 @@ npm install transformers.wasm onnxruntime-web
 
 ```js
 import * as ort from 'onnxruntime-web'
-import { createRuntime } from 'transformers.wasm'
+import { AutoCache, createRuntime } from 'transformers.wasm'
 
 const runtime = await createRuntime({ ort })
 
@@ -44,10 +44,11 @@ const similarity = a.data.reduce((sum, x, i) => sum + x * b.data[i], 0)
 const model = await runtime.open('/models/SmolLM2-135M-Instruct.gtuf')
 const chat = await model.pipeline('text-generation', { dtype: 'q4' })
 
+const cache = new AutoCache()
 const messages = [{ role: 'user', content: 'What is the capital of France?' }]
 const { text, message } = await chat(
   { messages, add_generation_prompt: true },
-  { max_new_tokens: 128, on_text: (piece) => (output.textContent += piece), reuse_cache: true },
+  { max_new_tokens: 128, on_text: (piece) => (output.textContent += piece), cache },
 )
 messages.push(message) // for the next turn, which computes only what is new
 ```

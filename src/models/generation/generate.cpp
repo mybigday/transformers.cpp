@@ -23,19 +23,20 @@ struct Sequence {
 
 } // namespace
 
-size_t generation::length_limit(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options) {
+size_t generation::length_limit(const Decoder & decoder, const Cache & cache, const std::vector<int64_t> & prompt, const GenerationOptions & options) {
     if (prompt.empty()) throw Error("a prompt has no tokens");
     const size_t limit = options.max_new_tokens ? prompt.size() + *options.max_new_tokens : options.max_length ? *options.max_length : prompt.size() + 256;
-    const size_t most  = decoder.max_length();
+    const size_t most  = decoder.max_length(), room = decoder.max_length(cache);
     if (most && prompt.size() > most) throw Error("a prompt has " + std::to_string(prompt.size()) + " tokens, but the model takes only " + std::to_string(most));
-    return most ? std::min(limit, most) : limit;
+    if (room && prompt.size() > room) throw Error("a prompt has " + std::to_string(prompt.size()) + " tokens, but the cache has room for only " + std::to_string(room));
+    return room ? std::min(limit, room) : limit;
 }
 
 std::vector<Generated> generate(const Decoder & decoder, const std::vector<std::vector<int64_t>> & prompts, const GenerationOptions & options, const OnToken & on_token,
-                                std::shared_ptr<const Tokenizer> tokenizer, DecoderCache * cache, const ValueMap & context) {
+                                std::shared_ptr<const Tokenizer> tokenizer, Cache * cache, const ValueMap & context) {
     const StopScope scope(options.stop);
     if (cache && prompts.size() > 1) throw Error("a cache is for one text at a time");
-    DecoderCache own(false);
+    AutoCache own(false);
     if (!cache) cache = &own;
     if (options.num_beams.value_or(1) > 1) {
         std::vector<Generated> out;
@@ -57,7 +58,7 @@ std::vector<Generated> generate(const Decoder & decoder, const std::vector<std::
     std::map<size_t, std::vector<Sequence>>   groups; // that can run together, by length
     for (size_t i = 0; i < prompts.size(); ++i) {
         const auto & prompt = prompts[i];
-        const size_t limit  = generation::length_limit(decoder, prompt, options);
+        const size_t limit  = generation::length_limit(decoder, *cache, prompt, options);
         if (limit <= prompt.size()) continue; // nothing to do
         groups[decoder.takes_padding() ? 0 : prompt.size()].push_back(
             { i, prompt, prompt.size(), limit, generation::make_processors(options, { prompt, eos, tokenizer }, limit), generation::Sampler(options, seed, i) });

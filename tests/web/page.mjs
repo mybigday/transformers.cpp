@@ -1,4 +1,4 @@
-import { createRuntime } from '/lib/transformers.mjs'
+import { AutoCache, DynamicCache, StaticCache, createRuntime } from '/lib/transformers.mjs'
 import { testWebGpu, testWebNn } from './devices.mjs'
 
 const log = (body) => fetch('/log', { method: 'POST', body })
@@ -73,20 +73,37 @@ async function testOnnxPipelines(ort, build) {
   check(ids.length === 8 && finish_reason === 'length', `ids ${ids}`)
   check(`${ids}` === '27,29,24,13,18,19,20,12', `ids ${ids}`) // as natively
   let streamed = ''
-  const again = await generate('w1 w2 w3', { ...options, reuse_cache: true, on_text: (part) => void (streamed += part) })
+  const cache = new AutoCache()
+  const again = await generate('w1 w2 w3', { ...options, cache, on_text: (part) => void (streamed += part) })
   check(streamed === again.text && `${again.ids}` === `${ids}`, `streamed '${streamed}', not '${again.text}'`)
   const stopped = await generate('w1 w2 w3', { ...options, on_text: () => false })
   check(stopped.ids.length < 8, 'on_text cannot stop')
   await fails(generate('w1 w2 w3', { ...options, on_text: () => { throw new Error('of the page') } }), 'of the page')
   check(`${(await generate(['w1 w2 w3', 'w1 w2 w3'], options)).map((r) => r.ids)}` === `${[...ids, ...ids]}`, 'a batch')
-  const saved = await generate.saveCache()
-  await generate.clearCache()
-  await fails(generate.saveCache(), 'no cache to save')
-  await generate.loadCache(saved)
-  const later = await generate('w1 w2 w3 w4', { ...options, reuse_cache: true })
-  check(saved instanceof Uint8Array && later.cached_tokens === 3, `${later.cached_tokens} tokens of a cache for later`)
-  check(`${later.ids}` === `${(await generate('w1 w2 w3 w4', options)).ids}`, 'ids with a cache for later')
-  await fails(generate.loadCache({ $file: 'a.safetensors' }), 'does not read files')
+  check(cache.implementation === 'dynamic' && cache.length > 3, `${cache.implementation} ${cache.length}`)
+  const saved = await cache.save()
+  await cache.clear()
+  await fails(cache.save(), 'is empty')
+  const expected = `${(await generate('w1 w2 w3 w4', options)).ids}`
+  for (const type of [AutoCache, DynamicCache]) {
+    const loaded = await type.load(saved)
+    check(saved instanceof Uint8Array && loaded instanceof type && loaded.length > 3, `${loaded.length} tokens in a file`)
+    await fails(loaded.save(), 'nothing new to save')
+    const later = generate('w1 w2 w3 w4', { ...options, cache: loaded })
+    await loaded.release() // after the call
+    check(`${(await later).ids}` === expected, 'ids with a cache for later')
+  }
+  const unused = await AutoCache.load(saved)
+  await generate('w1 w2 w3 w4', { ...options, cache: unused })
+  check(unused.reused === 3, `${unused.reused} tokens of a cache for later`)
+  await unused.release()
+  await cache.release()
+  await fails(generate('w1', { cache }), 'released')
+  await fails(generate('w1', { cache: {} }), 'must be an AutoCache')
+  await fails(AutoCache.load(new Uint8Array(20)), 'cannot load the cache')
+  const small = new StaticCache({ max_cache_len: 8 })
+  await fails(generate('w1', { cache: small }), 'needs a DynamicCache')
+  await small.release()
   await fails(model.pipeline('no-task'), "unknown task 'no-task'")
   await fails(rt.open({ 'model.tflite': new Blob(['x']), 'config.json': json({}) }).then((m) => m.load('model.tflite').finally(() => m.close())), 'needs LiteRT.js')
   await generate.release()
@@ -219,8 +236,8 @@ try {
     if (webnn) webnn.env.logLevel = 'fatal'
     else await log('WebNN is skipped: this browser does not have it')
     for (const build of ['jspi', 'asyncify']) {
-      if (webnn) await testWebNn({ ort: webnn, build, createRuntime, fixture, check, log })
-      if (gpu) await testWebGpu({ ort: gpu, build, createRuntime, fixture, check, fails, log })
+      if (webnn) await testWebNn({ ort: webnn, build, createRuntime, AutoCache, fixture, check, log })
+      if (gpu) await testWebGpu({ ort: gpu, build, createRuntime, AutoCache, fixture, check, fails, log })
       await testBuild(ort, build)
       await testOnnxPipelines(ort, build)
       if (litert) await testLiteRt(litert, build)

@@ -294,7 +294,7 @@ private:
         for (size_t i = 0; i < codebooks_; ++i) processors.push_back(generation::make_processors(options, { {}, {}, nullptr }, limit));
         std::vector<Ids> said(codebooks_);
 
-        DecoderCache::State state(graphs_, decoder_, decoder_layout_, 1, length + limit);
+        Cache::State state(graphs_, decoder_, decoder_layout_, 1, length + limit);
         state.run->output("hidden_states", Place::cpu);
         Stream   codec(*graphs_, "decode");
         Ids      waiting; // codes that are no sound yet
@@ -315,7 +315,7 @@ private:
         if (!waiting.empty()) decode(codec, waiting, out);
     }
 
-    static void step(DecoderCache::State & state, const ValuePtr & embeddings) {
+    static void step(Cache::State & state, const ValuePtr & embeddings) {
         const auto count = static_cast<size_t>(embeddings->shape()[1]);
         Ids        places(count);
         for (size_t i = 0; i < count; ++i) places[i] = static_cast<int64_t>(state.length + i);
@@ -328,7 +328,7 @@ private:
 
     // The codes of the next frame, or none at the end
     Ids predict(const ValuePtr & hidden, bool can_end, const std::vector<Ids> & said, const std::vector<generation::Processors> & processors, generation::Sampler & codes, generation::Sampler & more) const {
-        DecoderCache::State state(graphs_, predictor_, predictor_layout_, 1, 1 + codebooks_);
+        Cache::State state(graphs_, predictor_, predictor_layout_, 1, 1 + codebooks_);
         state.run->output("logits", Place::cpu);
         step(state, hidden);
         const auto scores = [&] {

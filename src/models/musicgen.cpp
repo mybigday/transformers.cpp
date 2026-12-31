@@ -38,7 +38,7 @@ public:
         const size_t   rows = codebooks_ * (guided ? 2 : 1);
 
         // With guidance, the second half is for no text at all
-        DecoderCache::State state(graphs_, decoder_, layout_, guided ? 2 : 1, length);
+        Cache::State state(graphs_, decoder_, layout_, guided ? 2 : 1, length);
         const Tensor        text = to_float(*graphs_->run("encoder", tokens).at("last_hidden_state"));
         Shape               shape = text.shape();
         shape[0]                  = guided ? 2 : 1;

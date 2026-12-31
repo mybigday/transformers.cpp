@@ -197,7 +197,7 @@ size_t generation::CacheLayout::fit(size_t length) const {
     return it == lengths.end() ? lengths.back() : *it;
 }
 
-DecoderCache::State::State(std::shared_ptr<Model> m, Session & g, const Layout & l, size_t b, size_t c)
+Cache::State::State(std::shared_ptr<Model> m, Session & g, const Layout & l, size_t b, size_t c)
     : model(std::move(m)), graph(g), layout(l), run(g.bind()), batch(b), capacity(l.fit(c)), ids(b), mask(b), counts(b) {
     for (const Entry & e : layout.entries) {
         Shape shape    = e.shape;
@@ -222,14 +222,14 @@ DecoderCache::State::State(std::shared_ptr<Model> m, Session & g, const Layout &
     }
 }
 
-void DecoderCache::State::bind(const Entry & entry, const ValuePtr & memory) {
+void Cache::State::bind(const Entry & entry, const ValuePtr & memory) {
     run->input(entry.input, memory);
     run->output(entry.output, memory);
     places_[entry.input] = memory;
     others_.clear();
 }
 
-Binding & DecoderCache::State::run_of(const std::shared_ptr<Session> & signature) {
+Binding & Cache::State::run_of(const std::shared_ptr<Session> & signature) {
     auto & binding = others_[signature];
     if (binding) return *binding;
     binding = signature->bind();
@@ -241,11 +241,11 @@ Binding & DecoderCache::State::run_of(const std::shared_ptr<Session> & signature
     return *binding;
 }
 
-bool DecoderCache::State::on_device() const {
+bool Cache::State::on_device() const {
     return std::any_of(places_.begin(), places_.end(), [](const auto & place) { return !place.second->on_cpu(); });
 }
 
-void DecoderCache::State::advance(size_t count) {
+void Cache::State::advance(size_t count) {
     for (const Entry & e : layout.entries) {
         if (e.kind == Kind::constant) {
             // Later outputs can be empty, or copies.
@@ -260,12 +260,12 @@ void DecoderCache::State::advance(size_t count) {
     length += count;
 }
 
-void DecoderCache::State::feed(const Entry & entry, ValuePtr value) {
+void Cache::State::feed(const Entry & entry, ValuePtr value) {
     run->input(entry.input, value);
     values_[entry.input] = std::move(value);
 }
 
-void DecoderCache::State::select(const std::vector<size_t> & sequences) {
+void Cache::State::select(const std::vector<size_t> & sequences) {
     const bool same = sequences.size() == batch;
     if (same && std::is_sorted(sequences.begin(), sequences.end()) && std::adjacent_find(sequences.begin(), sequences.end()) == sequences.end()) return;
     checkpoints_.clear();
@@ -324,7 +324,7 @@ void DecoderCache::State::select(const std::vector<size_t> & sequences) {
     batch = sequences.size();
 }
 
-bool DecoderCache::State::undo() {
+bool Cache::State::undo() {
     // Others get new memory in each run, which is only used after that. In place, a run adds to keys and values.
     const bool whole = std::all_of(layout.entries.begin(), layout.entries.end(), [&](const Entry & e) {
         return !e.in_place || e.kind == Kind::shared || (e.kind == Kind::fixed && static_cast<size_t>(e.shape[e.axis]) >= layout.capacity);
@@ -338,11 +338,11 @@ bool DecoderCache::State::undo() {
     return true;
 }
 
-bool DecoderCache::State::has_states() const {
+bool Cache::State::has_states() const {
     return std::any_of(layout.entries.begin(), layout.entries.end(), [](const Entry & e) { return e.kind == Kind::state; });
 }
 
-void DecoderCache::State::keep() {
+void Cache::State::keep() {
     constexpr size_t kMost = 4;
     Checkpoint       now{ length, {} };
     for (const Entry & e : layout.entries) {
@@ -354,7 +354,7 @@ void DecoderCache::State::keep() {
     checkpoints_.push_back(std::move(now));
 }
 
-size_t DecoderCache::State::crop(size_t to) {
+size_t Cache::State::crop(size_t to) {
     if (to > length) return 0;
     if (to == length) return to;
     const Checkpoint * back = nullptr;
@@ -399,7 +399,7 @@ size_t DecoderCache::State::crop(size_t to) {
     return to;
 }
 
-bool DecoderCache::State::reserve(size_t room) {
+bool Cache::State::reserve(size_t room) {
     if (room <= capacity) return true;
     if (layout.capacity) return false;
     if (!layout.lengths.empty() && room > layout.lengths.back()) return false;
@@ -423,7 +423,7 @@ bool DecoderCache::State::reserve(size_t room) {
 }
 
 // Of keys and values only the tokens in use are saved. A window that can have moved is saved as it is.
-Shape DecoderCache::State::saved_shape(const Entry & e, size_t tokens) const {
+Shape Cache::State::saved_shape(const Entry & e, size_t tokens) const {
     Shape shape = e.shape;
     if (e.kind != Kind::sliding) shape[e.batch] = 1;
     const bool window = e.kind == Kind::fixed && static_cast<size_t>(e.shape[e.axis]) < layout.capacity;
@@ -431,7 +431,7 @@ Shape DecoderCache::State::saved_shape(const Entry & e, size_t tokens) const {
     return shape;
 }
 
-std::vector<CachePart> DecoderCache::State::parts(std::vector<size_t> & checkpoints) const {
+std::vector<CachePart> Cache::State::parts(std::vector<size_t> & checkpoints) const {
     if (batch != 1) throw Error("only the cache of one text can be saved");
     if (!context.empty()) throw Error("the cache of a text with images, audio or an encoder cannot be saved");
     std::vector<CachePart> out;
@@ -456,7 +456,7 @@ std::vector<CachePart> DecoderCache::State::parts(std::vector<size_t> & checkpoi
     return out;
 }
 
-void DecoderCache::State::restore(const Saved & saved) {
+void Cache::State::restore(const Saved & saved) {
     const size_t tokens = saved.ids.size();
     if (tokens > capacity) throw Error("cannot load the cache: it has " + std::to_string(tokens) + " tokens, and the model takes only " + std::to_string(capacity));
     // Not the memory of the file, which may change later
@@ -504,18 +504,39 @@ void DecoderCache::State::restore(const Saved & saved) {
     length    = tokens;
 }
 
-DecoderCache::DecoderCache(bool reuse) : reuse_(reuse) {}
-DecoderCache::~DecoderCache() = default;
-void   DecoderCache::clear() {
+Cache::Cache(Policy policy, size_t max_length, bool reuse) : policy_(policy), max_length_(max_length), reuse_(reuse) {}
+Cache::~Cache() = default;
+
+// How many tokens the cache has room for; 0: as many as the model takes. Throws when the graph does not work with this kind.
+size_t Cache::limit(const generation::CacheLayout & layout) const {
+    if (policy_ == Policy::automatic) return 0;
+    const auto has_kind = [&](Kind kind) { return std::any_of(layout.entries.begin(), layout.entries.end(), [&](const CacheEntry & e) { return e.kind == kind; }); };
+    if (policy_ == Policy::dynamic) {
+        if (layout.capacity) throw Error("the graph of this model has a cache of " + std::to_string(layout.capacity) + " tokens in it, so it needs a StaticCache or an AutoCache, not a DynamicCache");
+        return 0;
+    }
+    if (!layout.capacity && (has_kind(Kind::growing) || !has_kind(Kind::shared))) throw Error("the graph of this model makes a new cache in each step, so it needs a DynamicCache or an AutoCache, not a StaticCache");
+    const size_t most = layout.capacity ? layout.capacity : layout.lengths.empty() ? 0 : layout.lengths.back();
+    if (!layout.capacity && !max_length_) throw Error("a StaticCache needs max_cache_len for this model, whose graph takes any length");
+    if (most && max_length_ > most) throw Error("max_cache_len is " + std::to_string(max_length_) + ", but the model takes only " + std::to_string(most));
+    return max_length_ ? max_length_ : most;
+}
+
+const char * Cache::implementation() const {
+    const bool fixed = policy_ == Policy::fixed || (policy_ == Policy::automatic && state_ && state_->layout.capacity);
+    return fixed ? "static" : policy_ == Policy::dynamic || state_ ? "dynamic" : "auto";
+}
+
+void   Cache::clear() {
     state_.reset();
     features_.reset();
     saved_.reset();
 }
-DecoderCache::Features & DecoderCache::features() {
+Cache::Features & Cache::features() {
     if (!features_) features_ = std::make_unique<Features>();
     return *features_;
 }
-size_t DecoderCache::length() const { return state_ ? state_->length : saved_ ? saved_->ids.size() : 0; }
-size_t DecoderCache::reused() const { return state_ ? state_->reused : 0; }
+size_t Cache::length() const { return state_ ? state_->length : saved_ ? saved_->ids.size() : 0; }
+size_t Cache::reused() const { return state_ ? state_->reused : 0; }
 
 } // namespace transformers

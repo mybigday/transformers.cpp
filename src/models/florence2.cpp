@@ -14,7 +14,7 @@ class Florence2 final : public MultimodalLanguageModel {
 public:
     explicit Florence2(ModelContext & context) : model_(context, { { "embed", "embed_tokens" }, { "vision", "vision_encoder" } }) {}
 
-    Prompt encode(const ValueMap & inputs, DecoderCache *) const override {
+    Prompt encode(const ValueMap & inputs, Cache *) const override {
         const Model &       graphs = model_.graphs();
         std::vector<Tensor> parts;
         int64_t             rows = 0;

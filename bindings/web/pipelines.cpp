@@ -5,6 +5,7 @@
 using namespace transformers;
 using json = nlohmann::json;
 using bindings::AnyPipeline;
+using bindings::HeldCache;
 using bindings::Ordered;
 
 // clang-format off
@@ -41,16 +42,49 @@ EMSCRIPTEN_KEEPALIVE void * tfcpp_pipeline(ModelSourcePtr * model, const char * 
     });
 }
 
-// `inputs` is a JSON array, and so is the reply.
-EMSCRIPTEN_KEEPALIVE char * tfcpp_pipeline_run(void * pipeline, const char * inputs, const char * options) {
+// `inputs` is a JSON array, and so is the reply. `cache` can be null.
+EMSCRIPTEN_KEEPALIVE char * tfcpp_pipeline_run(void * pipeline, const char * inputs, const char * options, HeldCache * cache) {
     return guarded([&] {
         JsObjects objects;
-        return copy(static_cast<AnyPipeline *>(pipeline)->run(Ordered::parse(inputs), json::parse(options), objects).dump(-1, ' ', false, json::error_handler_t::replace));
+        return copy(static_cast<AnyPipeline *>(pipeline)->run(Ordered::parse(inputs), json::parse(options), objects, cache).dump(-1, ' ', false, json::error_handler_t::replace));
     });
 }
 
 EMSCRIPTEN_KEEPALIVE void tfcpp_pipeline_release(void * pipeline) {
     delete static_cast<AnyPipeline *>(pipeline);
+}
+
+// ---- caches
+
+EMSCRIPTEN_KEEPALIVE HeldCache * tfcpp_cache_new(const char * options) {
+    return guarded([&] { return new HeldCache(json::parse(options)); });
+}
+
+// The file stays with JavaScript until the first use.
+EMSCRIPTEN_KEEPALIVE HeldCache * tfcpp_cache_load(const char * options, int id, double size) {
+    return guarded([&] {
+        auto file = web::make_blob(id, uint64_t(size));
+        return new HeldCache(json::parse(options), std::move(file));
+    });
+}
+
+EMSCRIPTEN_KEEPALIVE char * tfcpp_cache_save(HeldCache * cache) {
+    return guarded([&] {
+        const std::string bytes = cache->bytes();
+        return copy(JsObjects().write(DType::u8, bytes.data(), bytes.size()).dump());
+    });
+}
+
+EMSCRIPTEN_KEEPALIVE char * tfcpp_cache_info(HeldCache * cache) {
+    return guarded([&] { return copy(cache->info().dump()); });
+}
+
+EMSCRIPTEN_KEEPALIVE int tfcpp_cache_clear(HeldCache * cache) {
+    return guarded([&] { return cache->clear(), 1; });
+}
+
+EMSCRIPTEN_KEEPALIVE void tfcpp_cache_release(HeldCache * cache) {
+    delete cache;
 }
 
 // The text that the model gets for a chat

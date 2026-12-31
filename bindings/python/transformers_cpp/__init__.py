@@ -6,6 +6,6 @@
 """
 
 from ._library import Cancelled, Error
-from ._pipelines import Model, Pipeline, Runtime, SpeechStream, Stop, pipeline
+from ._pipelines import AutoCache, Cache, DynamicCache, Model, Pipeline, Runtime, SpeechStream, StaticCache, Stop, pipeline
 
-__all__ = ["Cancelled", "Error", "Model", "Pipeline", "Runtime", "SpeechStream", "Stop", "pipeline"]
+__all__ = ["AutoCache", "Cache", "Cancelled", "DynamicCache", "Error", "Model", "Pipeline", "Runtime", "SpeechStream", "StaticCache", "Stop", "pipeline"]

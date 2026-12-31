@@ -12,7 +12,7 @@ namespace transformers::serve {
 // What a model has computed for a chat
 struct CachedChat {
     std::string                   text; // what identifies it: its prompt
-    std::shared_ptr<DecoderCache> cache;
+    std::shared_ptr<Cache> cache;
     uint64_t                      used = 0;
     std::string                   file; // that it came from; empty once it is used
 };

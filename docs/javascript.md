@@ -64,16 +64,19 @@ await speak('Hello there.', { speaker })
 ## Keep what was computed
 
 ```js
-const generate = await model.pipeline('text-generation')
-await generate(instructions, { reuse_cache: true, max_new_tokens: 1 })
-await generate.saveCache({ path: 'instructions.safetensors' }) // or, without a path, returns a Uint8Array
+import { AutoCache, createRuntime } from '@fugood/transformers.node'
+
+const cache = new AutoCache()
+await generate(instructions, { cache, max_new_tokens: 1 })
+await generate(instructions + question, { cache }) // computes only what is new
+cache.reused // how many tokens of that prompt it had
+await cache.save({ path: 'instructions.safetensors' }) // or, without a path, returns a Uint8Array
 
 // later, or in another process
-await generate.loadCache({ $file: 'instructions.safetensors' }) // or the Uint8Array
-const { cached_tokens } = await generate(instructions + question, { reuse_cache: true }) // computes only what is new
+const loaded = await AutoCache.load({ $file: 'instructions.safetensors' }) // or the Uint8Array
 ```
 
-With `reuse_cache`, a pipeline keeps the cache of the last prompt, and `cached_tokens` says how much of the new one it had. `clearCache()` frees it. A program with several chats can save the cache of one and load that of another. On the Web there are only the bytes. [Save a cache to a file](text-generation.md#save-a-cache-to-a-file) says what such a file has in it, and which prompts it cannot be made for.
+Each chat can have a cache of its own, with any pipeline of the same model. One call at a time can use it. `clear()` frees its memory, and `release()` the cache itself. Instead of an `AutoCache` it can be a `DynamicCache` or a `StaticCache({ max_cache_len })`: [Caches](text-generation.md#caches) says which models take them, and what is in a file. On the Web there are only the bytes.
 
 ## The runtime
 

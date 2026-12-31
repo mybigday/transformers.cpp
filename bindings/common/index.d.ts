@@ -1,5 +1,5 @@
 // The types of the packages for Node.js and React Native
-import type { ChatInput, Message, PipelineOf, Task } from './tasks.js'
+import type { Cache, ChatInput, Message, PipelineOf, StaticCacheOptions, Task } from './tasks.js'
 
 export type * from './tasks.js'
 
@@ -82,6 +82,37 @@ export interface RuntimeOptions {
   runtime?: 'ort' | 'litert'
   /** The path of the runtime. Without it, Node.js takes that of onnxruntime-node, and React Native that of the app. */
   library?: string
+}
+
+declare class FileCache implements Cache {
+  readonly implementation: 'auto' | 'dynamic' | 'static'
+  readonly length: number
+  readonly reused: number
+  save(): Promise<Uint8Array>
+  /** Writes it to a file instead, without a copy in memory */
+  save(options: { path: string }): Promise<void>
+  clear(): Promise<void>
+  release(): Promise<void>
+}
+
+/** The kind of cache that fits the model. It works with every one. */
+export class AutoCache extends FileCache {
+  constructor()
+  /** One that was saved, of any kind. The first call with it rejects when it is of another model. */
+  static load(file: Uint8Array | { $file: string }): Promise<AutoCache>
+}
+/** Grows with the text. Not for graphs that have the length in them. */
+export class DynamicCache extends FileCache {
+  constructor()
+  static load(file: Uint8Array | { $file: string }): Promise<DynamicCache>
+}
+/**
+ * Has all its memory from the start, and ends the text when that is full. For graphs that have the length in them, such as those for NPUs,
+ * and for those that write to memory of any length.
+ */
+export class StaticCache extends FileCache {
+  constructor(options?: StaticCacheOptions)
+  static load(file: Uint8Array | { $file: string }, options?: StaticCacheOptions): Promise<StaticCache>
 }
 
 export function createRuntime(options?: RuntimeOptions): Promise<Runtime>

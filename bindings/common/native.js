@@ -73,9 +73,89 @@ function makeStream(native, handle) {
 // The signals of React Native have neither a reason nor throwIfAborted().
 const reasonOf = (signal) => signal.reason ?? Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
 
+// ---- caches
+
+const states = new WeakMap() // of a cache: its handle, and the calls that have it
+
+const stateOf = (cache) => {
+  const state = states.get(cache)
+  if (!state) throw new TypeError('the option cache must be an AutoCache, a DynamicCache or a StaticCache')
+  if (state.released) throw new Error('the cache is released already')
+  return state
+}
+
+/** The classes of ../common/index.d.ts. `load` returns the functions of the native module. */
+exports.makeCaches = (load) => {
+  const info = (cache) => JSON.parse(load().cacheInfo(stateOf(cache).handle))
+  const hold = (cache, handle) => states.set(cache, { handle, calls: new Set() })
+  const given = (implementation, { max_cache_len } = {}) => JSON.stringify({ implementation, max_cache_len })
+
+  class Cache {
+    constructor(implementation, options) {
+      hold(this, load().newCache(given(implementation, options)))
+    }
+    get implementation() {
+      return info(this).implementation
+    }
+    get length() {
+      return info(this).length
+    }
+    get reused() {
+      return info(this).reused
+    }
+    async save({ path } = {}) {
+      const { data } = await load().saveCache(stateOf(this).handle, path ?? null)
+      return path === undefined ? new Uint8Array(data[0]) : undefined
+    }
+    async clear() {
+      load().clearCache(stateOf(this).handle)
+    }
+    // After the calls that have it, also those that wait
+    async release() {
+      const state = states.get(this)
+      if (state.released) return
+      state.released = true
+      await Promise.allSettled(state.calls)
+      load().releaseCache(state.handle)
+    }
+  }
+  const open = async (type, implementation, file, options) => {
+    const from = ArrayBuffer.isView(file) ? file : file?.$file
+    if (from === undefined) throw new TypeError('a cache is loaded from the bytes or the { $file } of one that was saved')
+    const cache = Object.create(type.prototype)
+    hold(cache, await load().loadCache(given(implementation, options), from))
+    return cache
+  }
+  class AutoCache extends Cache {
+    constructor() {
+      super('auto')
+    }
+    static load(file) {
+      return open(AutoCache, 'auto', file)
+    }
+  }
+  class DynamicCache extends Cache {
+    constructor() {
+      super('dynamic')
+    }
+    static load(file) {
+      return open(DynamicCache, 'dynamic', file)
+    }
+  }
+  class StaticCache extends Cache {
+    constructor(options) {
+      super('static', options)
+    }
+    static load(file, options) {
+      return open(StaticCache, 'static', file, options)
+    }
+  }
+  return { AutoCache, DynamicCache, StaticCache }
+}
+
 function makePipeline(native, handle) {
   const next = inOrder()
-  const run = async (input, { on_text, signal, ...options }) => {
+  const run = async (input, { on_text, signal, ...options }, cache) => {
     if (signal?.aborted) throw reasonOf(signal)
     const batch = Array.isArray(input) && !isChat(input)
     const data = []
@@ -91,7 +171,7 @@ function makePipeline(native, handle) {
       }
     }
     const given = JSON.stringify({ ...pack(options, data), ...(on_text && { on_text: 1 }) })
-    const call = native.run(handle, JSON.stringify(pack(batch ? input : [input], data)), given, data, on_text ? guarded : null)
+    const call = native.run(handle, JSON.stringify(pack(batch ? input : [input], data)), given, data, cache?.handle ?? null, on_text ? guarded : null)
     stop = call.stop
     signal?.addEventListener?.('abort', stop)
     try {
@@ -106,12 +186,15 @@ function makePipeline(native, handle) {
       signal?.removeEventListener?.('abort', stop)
     }
   }
-  const call = (input, options = {}) => next(() => run(input, options))
+  const call = async (input, { cache, ...options } = {}) => {
+    const state = cache == null ? undefined : stateOf(cache)
+    const result = next(() => run(input, options, state))
+    if (!state) return result
+    state.calls.add(result)
+    return result.finally(() => state.calls.delete(result))
+  }
   return Object.assign(call, {
     createSpeaker: (recording, { path, signal } = {}) => call(recording, { create_speaker: true, path, signal }),
-    saveCache: async ({ path } = {}) => (await call([], { save_cache: true, path }))[0],
-    loadCache: async (cache) => void (await call([], { load_cache: cache })),
-    clearCache: async () => void (await call([], { clear_cache: true })),
     stream: async (sampling_rate, options = {}) => makeStream(native, native.openStream(handle, sampling_rate, JSON.stringify(options))),
     release: () => next(() => native.releasePipeline(handle)),
   })

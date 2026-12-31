@@ -294,7 +294,7 @@ class LiteRtSession {
 // ---- the API ------------------------------------------------------------------------------------
 
 // The C++ functions that may wait for JavaScript; the same as JSPI_EXPORTS in CMakeLists.txt.
-const ASYNC = new Set(['tfcpp_open_gtuf', 'tfcpp_text', 'tfcpp_load', 'tfcpp_run', 'tfcpp_pipeline', 'tfcpp_pipeline_run', 'tfcpp_chat_text', 'tfcpp_stream', 'tfcpp_stream_push'])
+const ASYNC = new Set(['tfcpp_open_gtuf', 'tfcpp_text', 'tfcpp_load', 'tfcpp_run', 'tfcpp_pipeline', 'tfcpp_pipeline_run', 'tfcpp_chat_text', 'tfcpp_stream', 'tfcpp_stream_push', 'tfcpp_cache_load', 'tfcpp_cache_save'])
 
 // The bytes of a typed array, as C++ reads files
 const dataFile = (array) => new BlobFile(new Blob([array]))
@@ -302,6 +302,99 @@ const isChat = (input) => Array.isArray(input) && input.length > 0 && input[0]?.
 
 const allProviders = (providers) => providers.map((p) => (typeof p === 'string' ? { name: p } : p))
 const POINTER = Symbol('pointer')
+
+// Of a cache: what it is to be, its file until the first use, and then the runtime that has it, with these functions of it.
+const states = new WeakMap()
+
+const stateOf = (cache) => {
+  const state = states.get(cache)
+  if (!state) throw new TypeError('the option cache must be an AutoCache, a DynamicCache or a StaticCache')
+  if (state.released) throw new Error('the cache is released already')
+  return state
+}
+
+class Cache {
+  constructor(implementation, { max_cache_len } = {}) {
+    const info = { implementation, length: 0, reused: 0 }
+    states.set(this, { options: JSON.stringify({ implementation, max_cache_len }), info, calls: new Set() })
+  }
+  get implementation() {
+    return stateOf(this).info.implementation
+  }
+  get length() {
+    return stateOf(this).info.length
+  }
+  get reused() {
+    return stateOf(this).info.reused
+  }
+  async save() {
+    const state = stateOf(this)
+    if (state.file) throw new Error('the cache was loaded from a file and not used since, so there is nothing new to save')
+    if (!state.runtime) throw new Error('the cache is empty, so it cannot be saved')
+    return state.runtime.save()
+  }
+  async clear() {
+    const state = stateOf(this)
+    state.file = undefined
+    await state.runtime?.clear()
+    Object.assign(state.info, { length: 0, reused: 0 })
+  }
+  // After the calls that have it, also those that wait
+  async release() {
+    const state = states.get(this)
+    if (state.released) return
+    state.released = true
+    state.file = undefined
+    await Promise.allSettled(state.calls)
+    await state.runtime?.release()
+  }
+}
+
+// How many tokens are in the file of a cache: safetensors, where they are the tensor input_ids
+const tokensIn = (bytes) => {
+  try {
+    const size = Number(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(0, true))
+    return JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + size))).input_ids.shape[0]
+  } catch {
+    throw new Error('cannot load the cache: the file is not one of a saved cache')
+  }
+}
+
+const openCache = (cache, file) => {
+  if (!ArrayBuffer.isView(file)) throw new TypeError('a cache is loaded from the bytes of one that was saved')
+  const bytes = new Uint8Array(file.buffer, file.byteOffset, file.byteLength)
+  const state = states.get(cache)
+  state.info.length = tokensIn(bytes)
+  state.file = dataFile(bytes)
+  return cache
+}
+
+export class AutoCache extends Cache {
+  constructor() {
+    super('auto')
+  }
+  static async load(file) {
+    return openCache(new AutoCache(), file)
+  }
+}
+
+export class DynamicCache extends Cache {
+  constructor() {
+    super('dynamic')
+  }
+  static async load(file) {
+    return openCache(new DynamicCache(), file)
+  }
+}
+
+export class StaticCache extends Cache {
+  constructor(options) {
+    super('static', options)
+  }
+  static async load(file, options) {
+    return openCache(new StaticCache(options), file)
+  }
+}
 
 /**
  * What {@link createRuntime} returns.
@@ -375,7 +468,7 @@ export class Runtime {
     const pointers = Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part[POINTER]]))
     const options = { ...rest, extension, providers: allProviders(providers), config, parts: pointers }
     const pointer = await this.#call('tfcpp_pipeline', 'number', ['number', 'string', 'string'], [model, task, JSON.stringify(options)])
-    const run = async (input, options = {}) => {
+    const runOne = async (input, options, cache = 0) => {
       const batch = Array.isArray(input) && !isChat(input)
       const held = [] // what C++ did not take because of an error
       const hold = (object) => {
@@ -403,7 +496,7 @@ export class Runtime {
       }
       try {
         const given = JSON.stringify({ ...replace(others), ...(on_text && { on_text: hold(guarded) }) })
-        const reply = await this.#call('tfcpp_pipeline_run', 'string', ['number', 'string', 'string'], [pointer, JSON.stringify(replace(batch ? input : [input])), given])
+        const reply = await this.#call('tfcpp_pipeline_run', 'string', ['number', 'string', 'string', 'number'], [pointer, JSON.stringify(replace(batch ? input : [input])), given, cache])
         const results = JSON.parse(reply, (_, value) => {
           if (value?.$tensor !== undefined) return this.#host.take(value.$tensor)
           return value?.$data !== undefined ? this.#host.take(value.$data).data : value
@@ -414,14 +507,46 @@ export class Runtime {
         held.forEach((id) => this.#host.take(id))
       }
     }
+    const run = async (input, { cache, ...options } = {}) => {
+      if (cache == null) return runOne(input, options)
+      const state = stateOf(cache)
+      const call = this.#withCache(state, (held) => runOne(input, options, held))
+      state.calls.add(call)
+      return call.finally(() => state.calls.delete(call))
+    }
     return Object.assign(run, {
       createSpeaker: (recording) => run(recording, { create_speaker: true }),
-      saveCache: async () => (await run([], { save_cache: true }))[0],
-      loadCache: async (cache) => void (await run([], { load_cache: cache })),
-      clearCache: async () => void (await run([], { clear_cache: true })),
       stream: (sampling_rate, options) => this.#stream(pointer, sampling_rate, options),
       release: () => this.#free('_tfcpp_pipeline_release', pointer),
     })
+  }
+
+  // C++ has the cache from its first use on, in the module of this runtime.
+  async #withCache(state, work) {
+    if (state.runtime && state.runtime.owner !== this) throw new Error('the cache is of another runtime')
+    if (!state.runtime) {
+      const { file } = state
+      const made = file
+        ? this.#call('tfcpp_cache_load', 'number', ['string', 'number', 'number'], [state.options, this.#host.add(file), file.size])
+        : this.#call('tfcpp_cache_new', 'number', ['string'], [state.options])
+      state.runtime = {
+        owner: this,
+        made,
+        save: async () => this.#host.take(JSON.parse(await this.#call('tfcpp_cache_save', 'string', ['number'], [await made])).$data).data,
+        clear: async () => void (await this.#call('tfcpp_cache_clear', 'number', ['number'], [await made])),
+        release: async () => this.#free('_tfcpp_cache_release', await made),
+      }
+      made.catch(() => {
+        state.runtime = undefined // for another try, which tells the same
+      })
+    }
+    const pointer = await state.runtime.made
+    state.file = undefined
+    try {
+      return await work(pointer)
+    } finally {
+      Object.assign(state.info, JSON.parse(await this.#call('tfcpp_cache_info', 'string', ['number'], [pointer])))
+    }
   }
 
   async #stream(pipeline, sampling_rate, options = {}) {

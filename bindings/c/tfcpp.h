@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#define TFCPP_ABI_VERSION 1 /**< changes when a program that was compiled before would not work any more */
+#define TFCPP_ABI_VERSION 2 /**< changes when a program that was compiled before would not work any more */
 
 typedef struct tfcpp_runtime  tfcpp_runtime;
 typedef struct tfcpp_model    tfcpp_model;
@@ -31,6 +31,7 @@ typedef struct tfcpp_pipeline tfcpp_pipeline;
 typedef struct tfcpp_stream   tfcpp_stream;
 typedef struct tfcpp_result   tfcpp_result;
 typedef struct tfcpp_stop     tfcpp_stop;
+typedef struct tfcpp_cache    tfcpp_cache;
 
 typedef struct {
     const void * data;
@@ -68,14 +69,24 @@ TFCPP_API tfcpp_pipeline * tfcpp_pipeline_new(tfcpp_runtime * runtime, const tfc
 TFCPP_API tfcpp_stop * tfcpp_stop_new(void);
 TFCPP_API void         tfcpp_stop_request(tfcpp_stop * stop);
 TFCPP_API void         tfcpp_stop_free(tfcpp_stop * stop);
+/** What a model has computed for a text, so that a later run with the same beginning, such as the next turn of a chat, computes only what is
+ *  new. `options`: {"implementation": "auto" | "dynamic" | "static", "max_cache_len"}. The graph of the model decides which ones work; "auto"
+ *  always does. One run at a time can have it, of any pipeline, and others fail. It must not be freed before the run is done. */
+TFCPP_API tfcpp_cache *  tfcpp_cache_new(const char * options);
+/** One that was saved, from the file at `path`, or from `size` bytes when that is NULL. It works with the same model in the same dtype; else
+ *  the first run with it fails. Until then the file must not change; the bytes are copied. */
+TFCPP_API tfcpp_cache *  tfcpp_cache_load(const char * options, const char * path, const void * data, size_t size);
+/** Writes it to `path`, or returns it as the only data of the result when that is NULL. The file has the text in it. */
+TFCPP_API tfcpp_result * tfcpp_cache_save(tfcpp_cache * cache, const char * path);
+/** {"implementation", "length", "reused"} after the last run: "reused" is how many tokens of its prompt the cache had. From any thread */
+TFCPP_API tfcpp_result * tfcpp_cache_info(const tfcpp_cache * cache);
+TFCPP_API int            tfcpp_cache_clear(tfcpp_cache * cache); /**< frees the memory; it can be used again */
+TFCPP_API void           tfcpp_cache_free(tfcpp_cache * cache);
 /** `inputs` is a JSON array, and so is the result. In both, {"$file": path} can stand for an image (JPEG, PNG) or an audio (WAV, MP3, FLAC).
  *  In text to audio, the option "voice" is the name of one that comes with the model, and "speaker" {"$data"} or {"$file"} one that was
  *  made before: with "create_speaker": true the inputs are recordings, the results are {"$data"}, and "path" is where to write it as well.
- *  Tasks with the option "reuse_cache" keep one cache for the next run, and "cached_tokens" in a result is how much of the prompt it had.
- *  Without inputs, [], "save_cache": true returns it as {"$data"}, or writes it to "path"; "load_cache": {"$data", "size"} or {"$file"}
- *  takes one that was saved, for the same model in the same dtype; and "clear_cache": true frees it.
- *  `stop` can be NULL. After its request, tasks that make text return what they have until then, and others fail. */
-TFCPP_API tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user, tfcpp_stop * stop);
+ *  `cache` can be NULL, and is for one input of the tasks that take chats. `stop` can be NULL. After its request, tasks that make text return what they have until then, and others fail. */
+TFCPP_API tfcpp_result * tfcpp_pipeline_run(tfcpp_pipeline * pipeline, const char * inputs, const char * options, const tfcpp_bytes * data, size_t count, tfcpp_on_text on_text, void * user, tfcpp_cache * cache, tfcpp_stop * stop);
 TFCPP_API void           tfcpp_pipeline_free(tfcpp_pipeline * pipeline);
 
 /** Voice activity detection in audio that is still coming. A stream can outlive its pipeline. */

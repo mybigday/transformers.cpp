@@ -79,7 +79,7 @@ int main(int argc, char ** argv) {
         std::printf("loaded in %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         for (size_t r = 0; r < repeat; ++r) {
             nlohmann::json chat = nlohmann::json::array();
-            if (batch == 1) options.cache = saved.empty() ? std::make_shared<DecoderCache>() : DecoderCache::load(std::filesystem::u8path(saved));
+            if (batch == 1) options.cache = saved.empty() ? std::make_shared<AutoCache>() : AutoCache::load(std::filesystem::u8path(saved));
             for (const auto & prompt : prompts) {
                 chat.push_back({ { "role", "user" }, { "content", prompt } });
                 using Clock = std::chrono::steady_clock;

@@ -20,7 +20,7 @@ public:
         image_token_ = context.tokenizer()->token_to_id("<|image|>").value_or(-1);
     }
 
-    Prompt encode(const ValueMap & inputs, DecoderCache * cache) const override {
+    Prompt encode(const ValueMap & inputs, Cache * cache) const override {
         Prompt out{ ids_of(inputs), {} };
         if (!inputs.count("pixel_values")) return out;
         const Tensor         features = encode_features(graphs_, "vision", "image_features", { inputs }, cache);

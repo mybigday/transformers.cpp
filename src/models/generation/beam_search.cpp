@@ -26,10 +26,10 @@ struct Next {
 
 } // namespace
 
-Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options, DecoderCache & cache, const ValueMap & context, const std::shared_ptr<const Tokenizer> & tokenizer) {
+Generated beam_search(const Decoder & decoder, const std::vector<int64_t> & prompt, const GenerationOptions & options, Cache & cache, const ValueMap & context, const std::shared_ptr<const Tokenizer> & tokenizer) {
     using Early = GenerationOptions::EarlyStopping;
     if (options.do_sample.value_or(false)) throw Error("beam search does not work with do_sample; set num_beams to 1");
-    const size_t               limit   = length_limit(decoder, prompt, options);
+    const size_t               limit   = length_limit(decoder, cache, prompt, options);
     const std::vector<int64_t> eos     = options.eos_token_id.value_or(std::vector<int64_t>());
     const size_t               beams   = *options.num_beams, wanted = std::max<size_t>(2, 1 + eos.size()) * beams;
     const double               penalty = options.length_penalty.value_or(1);

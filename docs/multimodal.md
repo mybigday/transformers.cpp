@@ -11,7 +11,7 @@ chat.user("And what is next to it?");
 out = answer->run(chat, o);
 ```
 
-With a `DecoderCache` in the options, a later turn encodes only images and audio that are new, and computes only the tokens that are new.
+With a cache in the options, a later turn encodes only images and audio that are new, and computes only the tokens that are new.
 
 Messages can also be JSON, as `transformers` and OpenAI have them. The library opens no files and has no network, so a function of yours gets what a part of a message names:
 
