@@ -65,6 +65,8 @@ A program chooses how a cache is managed, with one of these classes in the optio
 | `DynamicCache` | grows with the text; not for a fixed length in the graph |
 | `StaticCache` | has all its memory from the start, and ends the text when that is full. For a fixed length in the graph, and with `max_cache_len` for one block of memory, such as that of GroupQueryAttention |
 
+Which kind a graph has can depend on the provider: on the CPU, ONNX Runtime gets GroupQueryAttention in the place of attention whose form is known, so a `StaticCache` works there, but not for the same file on the Web. `implementation()` says what an `AutoCache` has become, after its first use.
+
 The type of the numbers is that of the graph: a model whose keys and values are quantized keeps them so in every kind. Models that manage the cache of their decoder themselves, such as Whisper, always take what fits, so those for the Qualcomm NPU need no option.
 
 A model that was exported with GroupQueryAttention, or with such a state, runs only prompts of the same length together; others run one group after another.

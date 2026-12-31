@@ -34,11 +34,14 @@ const load = () => {
   }
 }
 
-const module = () => (native ??= load())
+const functions = () => (native ??= load())
 
-Object.assign(exports, makeCaches(module))
+const caches = makeCaches(functions)
+exports.AutoCache = caches.AutoCache
+exports.DynamicCache = caches.DynamicCache
+exports.StaticCache = caches.StaticCache
 
 /** @see ../common/index.d.ts */
 exports.createRuntime = async ({ runtime = 'ort', library = '' } = {}) => {
-  return makeRuntime(module(), module().openRuntime(runtime, library))
+  return makeRuntime(functions(), functions().openRuntime(runtime, library))
 }

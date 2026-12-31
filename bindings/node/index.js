@@ -44,7 +44,11 @@ const inOrder = (addon) => ({
 let native
 const addon = () => (native ??= inOrder(load()))
 
-Object.assign(exports, makeCaches(addon))
+const caches = makeCaches(addon)
+// One by one, so that Node.js finds the names for import
+exports.AutoCache = caches.AutoCache
+exports.DynamicCache = caches.DynamicCache
+exports.StaticCache = caches.StaticCache
 
 /** @see ../common/index.d.ts */
 exports.createRuntime = async ({ runtime = 'ort', library } = {}) => {

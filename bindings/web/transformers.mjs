@@ -337,7 +337,7 @@ class Cache {
     const state = stateOf(this)
     state.file = undefined
     await state.runtime?.clear()
-    Object.assign(state.info, { length: 0, reused: 0 })
+    state.info = state.runtime ? await state.runtime.info() : { ...state.info, length: 0, reused: 0 }
   }
   // After the calls that have it, also those that wait
   async release() {
@@ -532,6 +532,7 @@ export class Runtime {
       state.runtime = {
         owner: this,
         made,
+        info: async () => JSON.parse(await this.#call('tfcpp_cache_info', 'string', ['number'], [await made])),
         save: async () => this.#host.take(JSON.parse(await this.#call('tfcpp_cache_save', 'string', ['number'], [await made])).$data).data,
         clear: async () => void (await this.#call('tfcpp_cache_clear', 'number', ['number'], [await made])),
         release: async () => this.#free('_tfcpp_cache_release', await made),
@@ -545,7 +546,7 @@ export class Runtime {
     try {
       return await work(pointer)
     } finally {
-      Object.assign(state.info, JSON.parse(await this.#call('tfcpp_cache_info', 'string', ['number'], [pointer])))
+      state.info = await state.runtime.info()
     }
   }
 
