@@ -35,13 +35,13 @@ try {
       if (build[2] === 'mjs') found.push(build[1])
     }
   }
-  const { createRuntime } = await import(pathToFileURL(join(lib, 'transformers.mjs')))
+  const { AutoCache, createRuntime } = await import(pathToFileURL(join(lib, 'transformers.mjs')))
   for (const build of found) {
     if (build === 'jspi' && !('Suspending' in WebAssembly)) console.log('jspi is skipped: this Node.js does not have it')
     else {
       // The files are made for the Web, and get the .wasm file with fetch(), which does not take files in Node.js.
       const wasm = URL.createObjectURL(await openAsBlob(join(lib, `tfcpp.${build}.wasm`), { type: 'application/wasm' }))
-      await testWebGpu({ ort, build, createRuntime: (options) => createRuntime({ ...options, locateFile: () => wasm }), fixture, check, fails, log: console.log })
+      await testWebGpu({ ort, build, AutoCache, createRuntime: (options) => createRuntime({ ...options, locateFile: () => wasm }), fixture, check, fails, log: console.log })
     }
   }
 } finally {
